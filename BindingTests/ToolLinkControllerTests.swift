@@ -176,6 +176,28 @@ private func kinds(_ state: Object, _ key: String) -> [String] {
         #expect(HavenValue.string(marked.first?["focusLine"]) == "Åpnet fra HAVEN Agent")
         #expect(marked.first?["canAnswer"] == .bool(true))
         #expect(await agent.postedBodies().isEmpty, "markering alene skal aldri sende et svar")
+        // Radens «label» ble knappetekst i renderen, så begge svarknappene het «Losen» (10.11).
+        #expect(requests.allSatisfy { $0["label"] == nil })
+        #expect(requests.allSatisfy { HavenValue.string($0["toolLabel"]) == "Losen" })
+    }
+
+    /// Agenten godtar token i query bare på lese-GET; svar (POST) må ha Bearer, ellers 401.
+    @Test func everyCallToTheAgentCarriesBearer() async throws {
+        let keys = Keys()
+        let agent = FakeAgent(tools: toolsResponse(keys), items: [])
+        let seen = SeenRequests()
+        let links = BindingToolLinkController(
+            endpoint: { ToolLinkAgentEndpoint(base: URL(string: "http://127.0.0.1:43110")!, accessToken: "test-token") },
+            transport: { request in
+                await seen.add(request)
+                return try await agent.respond(to: request)
+            }
+        )
+        _ = await links.refresh(ownerKey: keys.ownerPublic)
+        let requests = await seen.all()
+        #expect(requests.isEmpty == false)
+        #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-token" })
+        #expect(requests.filter { $0.httpMethod != "GET" }.allSatisfy { $0.url?.query?.contains("token=") != true })
     }
 
     @Test func accessRequestThatIsGoneSaysSoInsteadOfShowingNothing() async throws {
@@ -554,4 +576,10 @@ private func kinds(_ state: Object, _ key: String) -> [String] {
         #expect(revocation.contract_id == active.contract.contract_id)
         #expect(ToolLinkCrypto.verify(alg: revocation.alg, publicKeyBase64URL: revocation.by_pubkey, signatureBase64URL: revocation.sig, data: try revocation.canonicalPayloadData()))
     }
+}
+
+private actor SeenRequests {
+    private var requests: [URLRequest] = []
+    func add(_ request: URLRequest) { requests.append(request) }
+    func all() -> [URLRequest] { requests }
 }
