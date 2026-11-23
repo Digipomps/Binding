@@ -4597,6 +4597,8 @@ class BindingPersonalChatHubCell: BindingRuntimeBindingCell {
     nonisolated(unsafe) private var latestInviteLookupID = UUID()
     nonisolated(unsafe) var chatTransport: (any BindingChatTransport)?
     nonisolated(unsafe) private(set) var sharedRefreshID = UUID()
+    /// Samtaler live state and conversation-cell subscriptions (A2).
+    nonisolated(unsafe) let samtaler = BindingSamtalerLive()
     // Injected only by local contract tests; no wire action can replace the model.
     nonisolated(unsafe) var localLanguageResponder: (@Sendable (ButlerLanguageSupport.Request) async -> ButlerLanguageSupport.Reply)?
 
@@ -4716,6 +4718,15 @@ class BindingPersonalChatHubCell: BindingRuntimeBindingCell {
 
     private var writableKeys: [String] {
         let canonicalKeys = [
+            // Samtaler (PDD chat-grunnmur A2), sent to the scaffold over the person-link proof.
+            "conversation.select",
+            "conversation.send",
+            "conversation.markRead",
+            "conversation.since",
+            "conversation.start",
+            "conversation.joinLink.create",
+            "conversation.joinLink.revoke",
+            "acceptInvite",
             "setComposer",
             "message.setComposer",
             "collaboration.select",
@@ -5049,6 +5060,7 @@ class BindingPersonalChatHubCell: BindingRuntimeBindingCell {
 
     private func handleSet(key: String, value: ValueType, requester: Identity) async -> ValueType {
         let key = Self.canonicalChatHubKey(key)
+        if let result = await handleSamtalerSet(key: key, value: value) { return result }
         switch key {
         case "setComposer":
             return setComposer(value)
@@ -7919,6 +7931,12 @@ class BindingPersonalChatHubCell: BindingRuntimeBindingCell {
             return .object(row)
         }
         BindingChatValue.set(.list(incoming), for: "contactInbox.incomingInvites", in: &cachedState)
+        if case .object(let conversation)? = state["conversation"] {
+            cachedState["conversation"] = .object(samtaler.project(conversation))
+            samtaler.follow(threadIDs: (BindingChatValue.list(conversation["threads"]) ?? []).compactMap {
+                BindingChatValue.string(BindingChatValue.object($0)?["id"])
+            }, hub: self)
+        }
         let oldSelection = BindingChatValue.string(BindingChatValue.nested("contactInbox.selectedTicketID", in: cachedState))
         if !incoming.contains(where: { BindingChatValue.string(BindingChatValue.object($0)?["ticketID"]) == oldSelection }) {
             BindingChatValue.set(incoming.first.flatMap { BindingChatValue.object($0)?["ticketID"] } ?? .null,
@@ -9958,3 +9976,38 @@ private struct BindingAppleStructuredIntent {
     }
 }
 #endif
+
+
+// MARK: - Samtaler in Binding (PDD chat-grunnmur WP10, A2)
+
+extension BindingPersonalChatHubCell {
+    /// The open conversation as the shared skeleton reads it (`state.conversation`).
+    var samtalerConversation: Object { BindingChatValue.object(cachedState["conversation"]) ?? [:] }
+
+    /// The Samtaler composer draft (TextArea target `chatHub.setComposer`).
+    var composerDraft: ValueType? {
+        BindingChatValue.nested("composer.body", in: cachedState) ?? BindingChatValue.nested("currentThread.composer.body", in: cachedState)
+    }
+
+    /// Replaces the projected conversation (after a live event or a since).
+    func setSamtalerConversation(_ conversation: Object) { cachedState["conversation"] = .object(conversation) }
+
+    /// Maps the Samtaler actions to the scaffold's conversation routes. Returns
+    /// nil for keys that are not Samtaler actions.
+    func handleSamtalerSet(key: String, value: ValueType) async -> ValueType? {
+        let routes = ["conversation.select": "conversation/select", "conversation.markRead": "conversation/read",
+                      "conversation.since": "conversation/since", "conversation.start": "conversation/start",
+                      "conversation.joinLink.create": "conversation/join-link",
+                      "conversation.joinLink.revoke": "conversation/join-link/revoke", "acceptInvite": "accept"]
+        if key == "conversation.send" { return await samtaler.send(value: value, hub: self) }
+        guard let path = routes[key], let transport = chatTransport else { return nil }
+        var payload = BindingChatValue.object(value) ?? [:]
+        if case .string(let id) = value { payload = ["threadID": .string(id)] }
+        let result = (try? await transport.request(path, payload: payload)) ?? ["ok": .bool(false)]
+        if ["conversation/select", "conversation/start", "accept", "conversation/join-link", "conversation/join-link/revoke"].contains(path) {
+            _ = await refreshSharedChat()
+        }
+        BindingSamtalerLive.changed()
+        return .object(result)
+    }
+}

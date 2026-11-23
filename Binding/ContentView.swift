@@ -2892,6 +2892,9 @@ struct ContentView: View {
 
         if isLocal {
             guard let origin else { return endpoint }
+            // Samtaler (PDD chat-grunnmur A2): chatHub stays the local hub, which
+            // reads and acts over the person-link HTTPS proof as the account.
+            if normalizedPath == "PersonalChatHub" { return endpoint }
 
             if origin.useDirectWebSocketForLocalReferences {
                 return makeWebSocketEndpoint(forCellPath: normalizedPath, origin: origin) ?? endpoint
@@ -8711,6 +8714,8 @@ private struct PortholeCanvas: View {
                 NearbyScannerSurfaceView(onOpenMeeting: onOpenMeeting)
             } else if let mode = nativeNearbyRadarMode {
                 nativeNearbyRadarCanvas(mode: mode)
+            } else if activeConfigurationName?.trimmingCharacters(in: .whitespacesAndNewlines) == "Samtaler" {
+                BindingSamtalerCanvas(element: skeleton)
             } else {
                 BindingSkeletonView(element: skeleton)
                     .task(id: activeConfigurationName == "Privat møte" && meetingScenePhase == .active) {
