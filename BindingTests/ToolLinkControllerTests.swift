@@ -182,7 +182,7 @@ private func kinds(_ state: Object, _ key: String) -> [String] {
         #expect(requests.allSatisfy { HavenValue.string($0["toolLabel"]) == "Losen" })
     }
 
-    /// Agenten godtar token i query bare på lese-GET; svar (POST) må ha Bearer, ellers 401.
+    /// Agenten leser bare Bearer-headeren (HD-0359); nøkkelen står aldri i adressen.
     @Test func everyCallToTheAgentCarriesBearer() async throws {
         let keys = Keys()
         let agent = FakeAgent(tools: toolsResponse(keys), items: [])
