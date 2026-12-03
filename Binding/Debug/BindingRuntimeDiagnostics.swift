@@ -663,6 +663,10 @@ struct BindingDiagnosticsPanel: View {
                 )
             }
 
+#if DEBUG && os(macOS)
+            BindingBridgeCheck()
+#endif
+
             diagnosticChip(
                 title: runtimeIdentityTitle,
                 subtitle: runtimeIdentitySubtitle,
@@ -806,3 +810,137 @@ struct BindingDiagnosticsPanel: View {
             .background(tint.opacity(0.12), in: Capsule())
     }
 }
+
+#if DEBUG && os(macOS)
+/// Status notifications are synchronous and can arrive off the main actor.
+/// Watch the entire route: the resolver may already hold a connected bridge,
+/// and BridgeBase.uuid becomes the cell's UUID after description discovery.
+private nonisolated final class BindingBridgeCheckEvents: @unchecked Sendable {
+    private let lock = NSLock()
+    private var connects = 0
+    private var connected = 0
+    private var frozen = false
+    private var interrupted = false
+
+    func receive(_ phase: LightweightBridgeConnectionStatus.Phase) {
+        lock.withLock {
+            switch phase {
+            case .connecting: connects += 1
+            case .connected: connected += 1
+            case .failed, .reconnecting, .disconnected: interrupted = true
+            }
+            if frozen || connects > 1 || connected > 1 { interrupted = true }
+        }
+    }
+
+    func checkAfterAdmission() throws {
+        try lock.withLock {
+            guard !interrupted else { throw BindingBridgeCheckFailure.connectionChanged }
+            frozen = true
+        }
+    }
+}
+
+private nonisolated enum BindingBridgeCheckFailure: String, Error {
+    case routeUnavailable = "Identitetsruten er utilgjengelig."
+    case identityUnavailable = "Bindings eksisterende private identitet er utilgjengelig."
+    case unauthenticated = "Broen mangler en autentisert kanal."
+    case connectionChanged = "En transporthendelse avbrøt kontrollen på identitetsruten."
+    case invalidDescriptor = "Agenten returnerte en ugyldig identitetsbeskrivelse."
+    case changedDescriptor = "Agentens identitet endret seg mellom lesingene."
+}
+
+@MainActor
+private struct BindingBridgeCheck: View {
+    @State private var runID: UUID?
+    @State private var status = ""
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            Button("Kontroller singelbroen") { runID = UUID() }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(runID != nil)
+            if !status.isEmpty {
+                Text(status).font(.caption).textSelection(.enabled)
+            }
+        }
+        .task(id: runID) {
+            guard let id = runID else { return }
+            var stage = "Henter identitet og rute"
+            status = stage
+            do {
+                guard let requester = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: false) else {
+                    throw BindingBridgeCheckFailure.identityUnavailable
+                }
+                guard let resolver = CellBase.defaultCellResolver as? CellResolver,
+                      let endpoint = AgentLocalControlBridgeEndpointSupport.rewriteEndpoint("cell:///agent/identity"),
+                      let route = URL(string: endpoint), route.scheme == "ws", route.query == nil else {
+                    throw BindingBridgeCheckFailure.routeUnavailable
+                }
+                let events = BindingBridgeCheckEvents()
+                let token = NotificationCenter.default.addObserver(
+                    forName: .lightweightBridgeConnectionStatusDidChange, object: nil, queue: nil
+                ) { notification in
+                    guard let event = LightweightBridgeConnectionStatus(notification: notification),
+                          let url = URL(string: event.endpoint),
+                          url.deletingLastPathComponent().absoluteURL == route.appendingPathComponent("", isDirectory: true).absoluteURL else { return }
+                    events.receive(event.phase)
+                }
+                defer { NotificationCenter.default.removeObserver(token) }
+                try Task.checkCancellation()
+                stage = "Åpner broen og inngår leseavtale"
+                status = stage
+                let emit = try await RemoteEndpointAccessSupport.resolveEmit(
+                    endpoint: endpoint, resolver: resolver, requester: requester, accessLabel: "agentEnrollment.identityBridge"
+                )
+                guard let bridge = emit as? BridgeBase, bridge.hasAuthenticatedChannel else {
+                    throw BindingBridgeCheckFailure.unauthenticated
+                }
+                try events.checkAfterAdmission()
+                var identity: String?
+                for index in 1...3 {
+                    try Task.checkCancellation()
+                    if index == 3 {
+                        status = "To lesinger godkjent. Venter 60 sekunder før siste lesing."
+                        try await Task.sleep(nanoseconds: 60_000_000_000)
+                    }
+                    stage = "Lesing \(index) av 3"
+                    status = stage
+                    try events.checkAfterAdmission()
+                    let descriptor = try await bridge.get(keypath: "descriptor", requester: requester)
+                    guard case let .object(fields) = descriptor,
+                          case let .string(uuid)? = fields["identityUUID"], UUID(uuidString: uuid) != nil,
+                          case let .string(publicKey)? = fields["publicKeyBase64URL"], !publicKey.isEmpty else {
+                        throw BindingBridgeCheckFailure.invalidDescriptor
+                    }
+                    let observed = uuid + "." + publicKey
+                    guard identity == nil || identity == observed else { throw BindingBridgeCheckFailure.changedDescriptor }
+                    identity = observed
+                    guard bridge.hasAuthenticatedChannel else { throw BindingBridgeCheckFailure.unauthenticated }
+                    try events.checkAfterAdmission()
+                }
+                try Task.checkCancellation()
+                finish(id, "Tre lesinger godkjent på samme bro, med 60 sekunders pause og null observerte brudd.", .info)
+            } catch {
+                guard !Task.isCancelled else { return }
+                let reason = (error as? BindingBridgeCheckFailure)?.rawValue ?? String(describing: type(of: error))
+                finish(id, "\(stage) feilet. \(reason)", .error)
+            }
+        }
+        .task(id: runID) {
+            guard let id = runID else { return }
+            do { try await Task.sleep(nanoseconds: 150_000_000_000) } catch { return }
+            finish(id, "Tidsavbrudd. Siste trinn var «\(status)».", .error)
+        }
+        .onDisappear { runID = nil }
+    }
+
+    private func finish(_ id: UUID, _ message: String, _ severity: BindingDiagnosticSeverity) {
+        guard runID == id else { return }
+        status = message
+        BindingRuntimeDiagnostics.shared.record(severity: severity, domain: "BridgeCell", message: message)
+        runID = nil
+    }
+}
+#endif
