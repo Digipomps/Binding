@@ -58,9 +58,7 @@ nonisolated enum AgentLocalControlBridgeEndpointSupport {
         components.host = configuration.host
         components.port = configuration.port
         components.path = "/bridgehead/\(routeName)"
-        if let accessToken = configuration.accessToken, accessToken.isEmpty == false {
-            components.queryItems = [URLQueryItem(name: "token", value: accessToken)]
-        }
+        // Ingen nøkkel i adressen: agentens bro (HD-0359) avviser en URL med query og krever kanalautentisering.
         return components.url?.absoluteString
     }
 

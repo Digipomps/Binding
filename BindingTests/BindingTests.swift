@@ -7072,7 +7072,8 @@ struct BindingTests {
             #expect(components.host == "127.0.0.1")
             #expect(components.port == 43110)
             #expect(components.path == "/bridgehead/network-sentinel")
-            #expect(components.queryItems?.contains { $0.name == "token" && $0.value == "test token" } == true)
+            // HD-0359: agentens bro avviser en URL med query; nøkkelen skal aldri stå i adressen.
+            #expect(components.query == nil)
         }
 
         func collectButtons(in element: SkeletonElement) -> [SkeletonButton] {

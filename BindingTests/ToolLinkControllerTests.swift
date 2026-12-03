@@ -24,8 +24,9 @@ private actor FakeAgent {
 
     func respond(to request: URLRequest) throws -> (Data, URLResponse) {
         guard let url = request.url else { throw URLError(.badURL) }
-        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        tokens.append(query.first { $0.name == "token" }?.value ?? "")
+        // Som agenten (HD-0359): bare Bearer-headeren teller, aldri query.
+        let bearer = request.value(forHTTPHeaderField: "Authorization") ?? ""
+        tokens.append(bearer.hasPrefix("Bearer ") ? String(bearer.dropFirst("Bearer ".count)) : "")
         let object: [String: Any]
         switch (request.httpMethod ?? "GET", url.path) {
         case ("GET", "/test-flow/tools"):
@@ -197,7 +198,7 @@ private func kinds(_ state: Object, _ key: String) -> [String] {
         let requests = await seen.all()
         #expect(requests.isEmpty == false)
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-token" })
-        #expect(requests.filter { $0.httpMethod != "GET" }.allSatisfy { $0.url?.query?.contains("token=") != true })
+        #expect(requests.allSatisfy { $0.url?.query?.contains("token=") != true })
     }
 
     @Test func accessRequestThatIsGoneSaysSoInsteadOfShowingNothing() async throws {

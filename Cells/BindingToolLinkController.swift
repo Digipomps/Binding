@@ -979,10 +979,7 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
             throw AgentError.notConfigured
         }
         let token = endpoint.accessToken.flatMap { $0.isEmpty ? nil : $0 }
-        // Agenten godtar token i query bare på lese-GET; alt annet krever Bearer (401 ellers).
-        if let token, method == "GET" {
-            components.queryItems = [URLQueryItem(name: "token", value: token)]
-        }
+        // Agenten leser bare Bearer-headeren (HD-0359); nøkkelen legges aldri i adressen.
         guard let url = components.url else { throw AgentError.notConfigured }
         var request = URLRequest(url: url)
         request.httpMethod = method
