@@ -949,12 +949,13 @@ struct ContentView: View {
         .onReceive(
             NotificationCenter.default
                 .publisher(for: BindingPortholeLoadBridge.notificationName)
-                .compactMap(BindingPortholeLoadBridge.configuration)
-        ) { configuration in
+                .compactMap(BindingPortholeLoadBridge.request)
+        ) { request in
             if editorMode == .edit {
                 editorMode = .view
             }
-            queueConfigurationLoad(configuration, provenance: .imported)
+            queueConfigurationLoad(request.configuration,
+                provenance: request.isBuiltInConferenceSurface ? .localTrusted : .imported)
         }
         .onReceive(
             NotificationCenter.default.publisher(for: BindingConferenceNavigationBridge.notificationName)

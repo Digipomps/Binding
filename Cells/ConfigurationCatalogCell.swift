@@ -34,6 +34,45 @@ enum BindingPortholeLoadBridge {
 
     nonisolated private static let configurationDataKey = "configurationData"
 
+    /// A host-owned menu choice, never a trust flag attached to supplied JSON.
+    /// The receiving app constructs the configuration from its own factories.
+    nonisolated enum BuiltInConferenceSurface: String, CaseIterable, Sendable {
+        case publicSurface = "launcher.openPublicSurface"
+        case identityLink = "launcher.openIdentityLink"
+        case participantCockpit = "launcher.openParticipantCockpit"
+        case participantChat = "launcher.openParticipantChat"
+        case controlTower = "launcher.openControlTower"
+        case aiAssistant = "launcher.openAIAssistant"
+
+        var configuration: CellConfiguration {
+            switch self {
+            case .publicSurface:
+                return ConfigurationCatalogCell.conferencePublicWorkbenchConfiguration(endpoint: "cell:///ConferencePublicShellFixture")
+            case .identityLink:
+                return ConfigurationCatalogCell.conferenceIdentityLinkWorkbenchConfiguration()
+            case .participantCockpit:
+                return ConfigurationCatalogCell.conferenceParticipantPortalWorkbenchConfiguration(endpoint: "cell:///ConferenceParticipantPreviewShell")
+            case .participantChat:
+                return ConfigurationCatalogCell.conferenceParticipantChatWorkbenchConfiguration(participantEndpoint: "cell:///ConferenceParticipantPreviewShell")
+            case .controlTower:
+                return ConfigurationCatalogCell.conferenceAdminWorkbenchConfiguration(endpoint: "cell:///ConferenceAdminPreviewShell")
+            case .aiAssistant:
+                return ConfigurationCatalogCell.conferenceAIAssistantWorkbenchConfiguration(
+                    conferenceEndpoint: "cell:///ConferenceParticipantPreviewShell", aiEndpoint: "cell:///ConferenceAIAssistantGatewayProxy")
+            }
+        }
+    }
+
+    nonisolated struct LoadRequest {
+        let configuration: CellConfiguration
+        let isBuiltInConferenceSurface: Bool
+    }
+
+    nonisolated static func post(builtInConferenceSurface surface: BuiltInConferenceSurface,
+                                notificationCenter: NotificationCenter = .default) {
+        notificationCenter.post(name: notificationName, object: surface)
+    }
+
     nonisolated static func post(configuration: CellConfiguration, notificationCenter: NotificationCenter = .default) {
         let encoder = JSONEncoder()
         guard let data = try? encoder.encode(configuration) else { return }
@@ -45,8 +84,17 @@ enum BindingPortholeLoadBridge {
     }
 
     nonisolated static func configuration(from notification: Notification) -> CellConfiguration? {
+        request(from: notification)?.configuration
+    }
+
+    nonisolated static func request(from notification: Notification) -> LoadRequest? {
+        guard notification.name == notificationName else { return nil }
+        if let surface = notification.object as? BuiltInConferenceSurface {
+            return LoadRequest(configuration: surface.configuration, isBuiltInConferenceSurface: true)
+        }
         guard let data = notification.userInfo?[configurationDataKey] as? Data else { return nil }
-        return try? JSONDecoder().decode(CellConfiguration.self, from: data)
+        guard let configuration = try? JSONDecoder().decode(CellConfiguration.self, from: data) else { return nil }
+        return LoadRequest(configuration: configuration, isBuiltInConferenceSurface: false)
     }
 }
 

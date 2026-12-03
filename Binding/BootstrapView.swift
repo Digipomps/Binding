@@ -11539,7 +11539,7 @@ private final class ConferenceDemoLauncherLocalCell: GeneralCell {
             ])
         }
 
-        guard let configuration = configuration(for: actionKeypath) else {
+        guard let surface = BindingPortholeLoadBridge.BuiltInConferenceSurface(rawValue: actionKeypath) else {
             cachedState = Self.stateWithStatus(
                 basedOn: cachedState,
                 status: "Launcheren støtter ikke denne handlingen ennå.",
@@ -11551,13 +11551,14 @@ private final class ConferenceDemoLauncherLocalCell: GeneralCell {
             ])
         }
 
+        let configuration = surface.configuration
         let successSummary = successSummary(for: actionKeypath, configurationName: configuration.name)
         cachedState = Self.stateWithStatus(
             basedOn: cachedState,
             status: "Åpner \(configuration.name)…",
             actionSummary: successSummary
         )
-        scheduleWorkbenchLoad(configuration, successSummary: successSummary)
+        scheduleWorkbenchLoad(surface, successSummary: successSummary)
         return .object([
             "status": .string("ok"),
             "state": .object(cachedState)
@@ -11565,47 +11566,17 @@ private final class ConferenceDemoLauncherLocalCell: GeneralCell {
     }
 
     private func scheduleWorkbenchLoad(
-        _ configuration: CellConfiguration,
+        _ surface: BindingPortholeLoadBridge.BuiltInConferenceSurface,
         successSummary: String
     ) {
         Task { @MainActor [weak self] in
-            BindingPortholeLoadBridge.post(configuration: configuration)
+            BindingPortholeLoadBridge.post(builtInConferenceSurface: surface)
             guard let self else { return }
             self.cachedState = Self.stateWithStatus(
                 basedOn: self.cachedState,
-                status: "Launcheren åpnet \(configuration.name).",
+                status: "Åpning av \(surface.configuration.name) er forespurt.",
                 actionSummary: successSummary
             )
-        }
-    }
-
-    private func configuration(for actionKeypath: String) -> CellConfiguration? {
-        switch actionKeypath {
-        case "launcher.openPublicSurface":
-            return ConfigurationCatalogCell.conferencePublicWorkbenchConfiguration(
-                endpoint: "cell:///ConferencePublicShellFixture"
-            )
-        case "launcher.openIdentityLink":
-            return ConfigurationCatalogCell.conferenceIdentityLinkWorkbenchConfiguration()
-        case "launcher.openParticipantCockpit":
-            return ConfigurationCatalogCell.conferenceParticipantPortalWorkbenchConfiguration(
-                endpoint: "cell:///ConferenceParticipantPreviewShell"
-            )
-        case "launcher.openParticipantChat":
-            return ConfigurationCatalogCell.conferenceParticipantChatWorkbenchConfiguration(
-                participantEndpoint: "cell:///ConferenceParticipantPreviewShell"
-            )
-        case "launcher.openControlTower":
-            return ConfigurationCatalogCell.conferenceAdminWorkbenchConfiguration(
-                endpoint: "cell:///ConferenceAdminPreviewShell"
-            )
-        case "launcher.openAIAssistant":
-            return ConfigurationCatalogCell.conferenceAIAssistantWorkbenchConfiguration(
-                conferenceEndpoint: "cell:///ConferenceParticipantPreviewShell",
-                aiEndpoint: "cell:///ConferenceAIAssistantGatewayProxy"
-            )
-        default:
-            return nil
         }
     }
 
