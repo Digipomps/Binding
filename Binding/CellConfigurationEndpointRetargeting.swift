@@ -39,27 +39,30 @@ nonisolated enum AgentLocalControlBridgeEndpointSupport {
     }
 
     static func rewriteEndpoint(_ endpoint: String, configJSON: [String: Any]) -> String? {
-        guard let targetCellReference = localAgentTargetCellReference(from: endpoint) else {
-            return nil
-        }
-        return bridgeEndpoint(forTargetCellReference: targetCellReference, configJSON: configJSON)
-    }
-
-    static func bridgeEndpoint(forTargetCellReference targetCellReference: String, configJSON: [String: Any]) -> String? {
         let configuration = controlBridgeConfiguration(configJSON: configJSON)
-        guard configuration.enabled,
-              isLoopbackHost(configuration.host),
-              let routeName = configuration.routeNamesByTarget[targetCellReference] else {
-            return nil
-        }
+        guard configuration.enabled, isLoopbackHost(configuration.host) else { return nil }
 
         var components = URLComponents()
         components.scheme = "ws"
         components.host = configuration.host
         components.port = configuration.port
-        components.path = "/bridgehead/\(routeName)"
-        // Ingen nøkkel i adressen: agentens bro (HD-0359) avviser en URL med query og krever kanalautentisering.
-        return components.url?.absoluteString
+
+        if let target = localAgentTargetCellReference(from: endpoint),
+           let route = configuration.routeNamesByTarget[target] {
+            components.path = "/bridgehead/\(route)"
+            return components.string
+        }
+
+        // Older local configurations may contain the materialized address.
+        // Migrate only an exact configured route carrying the former token.
+        guard var legacy = URLComponents(string: endpoint),
+              legacy.queryItems?.map(\.name) == ["token"],
+              configuration.routeNamesByTarget.values.contains(where: {
+                  legacy.percentEncodedPath == "/bridgehead/\($0)"
+              }) else { return nil }
+        legacy.query = nil
+        components.path = legacy.path
+        return legacy == components ? components.string : nil
     }
 
     /// HTTP-roten til agentens kontrollbro — samme config.json, vert, port og token som

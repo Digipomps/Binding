@@ -7148,6 +7148,35 @@ struct BindingTests {
         }
     }
 
+    @Test func trustedMaterializedAgentRouteMigratesOnlyItsFormerToken() throws {
+        let config: [String: Any] = ["localControlBridge": [
+            "enabled": true,
+            "host": "127.0.0.1",
+            "port": 43110,
+            "accessToken": "current-value"
+        ]]
+        let route = "ws://127.0.0.1:43110/bridgehead/agent-identity"
+        var stored = CellConfiguration(name: "Stored agent route")
+        stored.addReference(CellReference(endpoint: route + "?token=retired-value", label: "agent"))
+        let rewritten = CellConfigurationEndpointRetargeting.rewritingLocalAgentBridgeEndpoints(
+            in: stored, configJSON: config
+        )
+        #expect(rewritten.cellReferences?.first?.endpoint == route)
+
+        let unrelated = [
+            route + "?token=old&mode=read",
+            route + "?token=old#fragment",
+            "ws://127.0.0.1:43111/bridgehead/agent-identity?token=old",
+            "ws://example.org:43110/bridgehead/agent-identity?token=old",
+            "ws://user@127.0.0.1:43110/bridgehead/agent-identity?token=old",
+            "wss://127.0.0.1:43110/bridgehead/agent-identity?token=old",
+            "ws://127.0.0.1:43110/bridgehead/unknown?token=old"
+        ]
+        for endpoint in unrelated {
+            #expect(AgentLocalControlBridgeEndpointSupport.rewriteEndpoint(endpoint, configJSON: config) == nil)
+        }
+    }
+
     @Test func remoteOwnerPublishedConfigurationCannotSelectLocalControlPlane() {
         let forbiddenEndpoints = [
             "cell:///agent/network/sentinel",
