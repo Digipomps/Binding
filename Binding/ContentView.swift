@@ -1170,6 +1170,7 @@ struct ContentView: View {
             skeleton: renderedSkeleton,
             isEditing: editorMode == .edit,
             activeConfigurationName: activeConfiguration?.name,
+            onOpenMeeting: { queueConfigurationLoad($0, provenance: .hostPrepared) },
             contentPadding: portholeCanvasContentPadding,
             contentTopAligned: portholeCanvasContentTopAligned,
             selectedNodePath: editorState.selectedNodePath,
@@ -3325,6 +3326,14 @@ struct ContentView: View {
 
     @ViewBuilder
     private var convenienceToolsMenuContent: some View {
+#if DEBUG
+        if !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled, WP8ArticleMenu.enabled {
+            Button(WP8ArticleMenu.title) {
+                queueConfigurationLoad(WP8ArticleMenu.placeholder, provenance: .localTrusted)
+            }
+            Divider()
+        }
+#endif
         Button(menusHidden ? "Vis kantmenyer" : "Skjul kantmenyer") {
             withOptionalAnimation(.easeInOut(duration: 0.18)) {
                 menusHidden.toggle()
@@ -5704,7 +5713,24 @@ struct ContentView: View {
         _ configuration: CellConfiguration?,
         provenance: ConfigurationProvenance
     ) async {
-        guard let configuration else { return }
+        guard var configuration else { return }
+#if DEBUG
+        if configuration.name == WP8ArticleMenu.title {
+            guard !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
+                  provenance.mayUseLocalControlPlane, !provenance.isUntrustedImport,
+                  WP8ArticleMenu.enabled else {
+                loadErrorMessage = "Palazzo-testoppsettet krever lokal Debug-demomodus og eksplisitt miljø."
+                return
+            }
+            do {
+                guard let identity = await startupRequesterIdentity() else { throw WP8Failure("No app identity") }
+                configuration = try await WP8ArticleMenu.configuration(appIdentity: identity)
+            } catch {
+                loadErrorMessage = "Palazzo-testoppsettet kunne ikke åpnes. Kontroller server, pin-liste og testidentitet."
+                return
+            }
+        }
+#endif
         let requestID = UUID()
         activeLoadingRequestID = requestID
         isLoadingConfiguration = true
@@ -8695,6 +8721,7 @@ private struct PortholeCanvas: View {
     var skeleton: SkeletonElement
     var isEditing: Bool
     var activeConfigurationName: String?
+    var onOpenMeeting: (CellConfiguration) -> Void
     var contentPadding: CGFloat = 16
     var contentTopAligned: Bool = false
     var selectedNodePath: SkeletonNodePath?
@@ -8705,6 +8732,7 @@ private struct PortholeCanvas: View {
     var onCancelComponentPlacement: () -> Void
     var onApplyComponentDrop: (ComponentPaletteItem, DropPlacement) -> Bool
     @EnvironmentObject private var viewModel: PortholeBindingViewModel
+    @Environment(\.scenePhase) private var meetingScenePhase
 
     var body: some View {
         ZStack {
@@ -8792,11 +8820,25 @@ private struct PortholeCanvas: View {
             )
         } else {
             if activeConfigurationName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "entity scanner" {
-                NearbyScannerSurfaceView()
+                NearbyScannerSurfaceView(onOpenMeeting: onOpenMeeting)
             } else if let mode = nativeNearbyRadarMode {
                 nativeNearbyRadarCanvas(mode: mode)
             } else {
                 BindingSkeletonView(element: skeleton)
+                    .task(id: activeConfigurationName == "Privat møte" && meetingScenePhase == .active) {
+                        guard activeConfigurationName == "Privat møte", meetingScenePhase == .active,
+                              let endpoint = viewModel.cellReferences.first?.endpoint else { return }
+                        // Recording permission lasts 3 s and is renewed only while every
+                        // participant's meeting surface is visible; an auto-locked screen
+                        // would end the segment. Keep the screen awake while it is shown.
+                        BindingMeetingScreenAwake.begin()
+                        defer { BindingMeetingScreenAwake.end() }
+                        while !Task.isCancelled {
+                            do { try await MeetingNearbyAppRuntime.shared.visibleMeetingPulse(endpoint: endpoint) }
+                            catch { /* Failed presence cannot renew recording authority. */ }
+                            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
+                        }
+                    }
             }
         }
     }
@@ -9344,4 +9386,19 @@ struct BridgeStatusBanner: View {
 // MARK: - Preview
 #Preview {
     ContentView()
+}
+
+/// Keeps the screen awake while a private meeting is open (iOS/iPadOS only).
+/// Released when the app leaves the foreground, where recording stops anyway.
+enum BindingMeetingScreenAwake {
+    @MainActor static func begin() {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = true
+        #endif
+    }
+    @MainActor static func end() {
+        #if os(iOS)
+        UIApplication.shared.isIdleTimerDisabled = false
+        #endif
+    }
 }

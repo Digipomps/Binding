@@ -12,6 +12,7 @@
 		24FEA0052F421297000334E1 /* CellBase in Frameworks */ = {isa = PBXBuildFile; productRef = 24FEA0042F421297000334E1 /* CellBase */; };
 		24FEA0072F42129D000334E1 /* CellApple in Frameworks */ = {isa = PBXBuildFile; productRef = 24FEA0062F42129D000334E1 /* CellApple */; };
 		EC2026091100000000000001 /* CellNearby in Frameworks */ = {isa = PBXBuildFile; productRef = EC2026091100000000000002 /* CellNearby */; };
+		A8D000000000000000000001 = {isa = PBXBuildFile; productRef = A8D000000000000000000002; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -99,6 +100,7 @@
 				2430C8F52F18FB57008F5B80 /* NearbyInteraction.framework in Frameworks */,
 				2430C8F32F18FB4B008F5B80 /* MultipeerConnectivity.framework in Frameworks */,
 				24FEA0072F42129D000334E1 /* CellApple in Frameworks */,
+				A8D000000000000000000001 /* CellVapor in Frameworks */,
 				EC2026091100000000000001 /* CellNearby in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -178,6 +180,7 @@
 			packageProductDependencies = (
 				24FEA0042F421297000334E1 /* CellBase */,
 				24FEA0062F42129D000334E1 /* CellApple */,
+				A8D000000000000000000002 /* CellVapor */,
 				EC2026091100000000000002 /* CellNearby */,
 			);
 			productName = HAVEN;
@@ -517,7 +520,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_STYLE[sdk=iphoneos*]" = Manual;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = 5UT5HQTCV9;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -540,11 +543,11 @@
 				INFOPLIST_KEY_NSContactsUsageDescription = "HAVEN leser kontakter kun etter at du selv har valgt hvem, eller gitt full tilgang, for aa foresla hvem du kan invitere. Kontaktene blir liggende paa enheten din.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "HAVEN bruker Face ID for å låse opp identiteter og signere handlinger med nøkler som brukeren kontrollerer.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HAVEN bruker lokalt nettverk for å oppdage andre HAVEN-enheter og etablere direkte kontakt mellom enheter.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "HAVEN bruker mikrofonen bare når du starter tale-til-tekst i Co-Pilot Chat.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "HAVEN bruker mikrofonen til tale-til-tekst og til møteopptak som du og alle deltakerne har godkjent. Lyden behandles på enheten.";
 				INFOPLIST_KEY_NSNearbyInteractionUsageDescription = "HAVEN bruker Nearby Interaction for å anslå avstand og retning til en nær enhet når maskinvaren støtter det.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "HAVEN bruker Påminnelser kun etter eksplisitt samtykke for å vise dagens gjøremål i din lokale co-pilot.";
 				INFOPLIST_KEY_NSRemindersUsageDescription = "HAVEN bruker Påminnelser kun etter eksplisitt samtykke for å vise dagens gjøremål i din lokale co-pilot.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "HAVEN bruker talegjenkjenning for å skrive inn diktert tekst i Co-Pilot Chat.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "HAVEN gjør om tale til tekst på enheten, i Co-Pilot Chat og i møter alle har godkjent. Lyden sendes ikke til Apple eller andre.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -595,7 +598,7 @@
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_STYLE[sdk=iphoneos*]" = Manual;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = 5UT5HQTCV9;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -618,11 +621,11 @@
 				INFOPLIST_KEY_NSContactsUsageDescription = "HAVEN leser kontakter kun etter at du selv har valgt hvem, eller gitt full tilgang, for aa foresla hvem du kan invitere. Kontaktene blir liggende paa enheten din.";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "HAVEN bruker Face ID for å låse opp identiteter og signere handlinger med nøkler som brukeren kontrollerer.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "HAVEN bruker lokalt nettverk for å oppdage andre HAVEN-enheter og etablere direkte kontakt mellom enheter.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "HAVEN bruker mikrofonen bare når du starter tale-til-tekst i Co-Pilot Chat.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "HAVEN bruker mikrofonen til tale-til-tekst og til møteopptak som du og alle deltakerne har godkjent. Lyden behandles på enheten.";
 				INFOPLIST_KEY_NSNearbyInteractionUsageDescription = "HAVEN bruker Nearby Interaction for å anslå avstand og retning til en nær enhet når maskinvaren støtter det.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "HAVEN bruker Påminnelser kun etter eksplisitt samtykke for å vise dagens gjøremål i din lokale co-pilot.";
 				INFOPLIST_KEY_NSRemindersUsageDescription = "HAVEN bruker Påminnelser kun etter eksplisitt samtykke for å vise dagens gjøremål i din lokale co-pilot.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "HAVEN bruker talegjenkjenning for å skrive inn diktert tekst i Co-Pilot Chat.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "HAVEN gjør om tale til tekst på enheten, i Co-Pilot Chat og i møter alle har godkjent. Lyden sendes ikke til Apple eller andre.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -808,7 +811,7 @@
 			repositoryURL = "https://github.com/Digipomps/CellProtocol.git";
 			requirement = {
 				kind = revision;
-				revision = 79497e85ef2f3fb02db0d6df5b601c5f1bc76391;
+				revision = a72ff7a70200f163cabdbab3f14ce99888488772;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -816,15 +819,16 @@
 /* Begin XCSwiftPackageProductDependency section */
 		24FEA0042F421297000334E1 /* CellBase */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 24FEA0022F4203AB000334E1 /* XCLocalSwiftPackageReference "../CellProtocol" */;
+			package = 24FEA0022F4203AB000334E1 /* XCRemoteSwiftPackageReference "CellProtocol" */;
 			productName = CellBase;
 		};
 		24FEA0062F42129D000334E1 /* CellApple */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 24FEA0022F4203AB000334E1 /* XCLocalSwiftPackageReference "../CellProtocol" */;
+			package = 24FEA0022F4203AB000334E1 /* XCRemoteSwiftPackageReference "CellProtocol" */;
 			productName = CellApple;
 		};
 		EC2026091100000000000002 /* CellNearby */ = {isa = XCSwiftPackageProductDependency; package = 24FEA0022F4203AB000334E1; productName = CellNearby; };
+		A8D000000000000000000002 = {isa = XCSwiftPackageProductDependency; package = 24FEA0022F4203AB000334E1; productName = CellVapor; };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 24D8000D2EF195A000021B5A /* Project object */;
