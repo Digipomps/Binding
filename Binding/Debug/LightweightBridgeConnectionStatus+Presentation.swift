@@ -46,7 +46,7 @@ extension LightweightBridgeConnectionStatus {
         case .connecting:
             return "Kobler til bridge"
         case .connected:
-            return "Bridge tilkoblet"
+            return "WebSocket tilkoblet"
         case .reconnecting:
             return "Kobler til igjen"
         case .disconnected:
@@ -72,7 +72,7 @@ extension LightweightBridgeConnectionStatus {
         case .connecting:
             return .blue
         case .connected:
-            return .green
+            return .blue
         case .reconnecting:
             return .orange
         case .disconnected:
@@ -87,7 +87,7 @@ extension LightweightBridgeConnectionStatus {
         case .connecting:
             return "bolt.horizontal.circle.fill"
         case .connected:
-            return "checkmark.circle.fill"
+            return "link"
         case .reconnecting:
             return "arrow.trianglehead.2.clockwise.rotate.90.circle.fill"
         case .disconnected:
