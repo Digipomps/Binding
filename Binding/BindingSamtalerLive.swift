@@ -198,7 +198,7 @@ final class BindingSamtalerLive: @unchecked Sendable {
         hub.setSamtalerConversation(project(conversation))
         Self.changed()
         payload = ["threadID": .string(threadID), "body": .string(body), "clientMessageID": .string(clientMessageID)]
-        let result: Object = await (try? hub.chatTransport?.request("conversation/send", payload: payload)) ?? ["ok": .bool(false)]
+        let result: Object = await (try? hub.chatTransport?.request(BindingPersonalChatHubCell.samtalerSendRoute, payload: payload)) ?? ["ok": .bool(false)]
         if result["ok"] == .bool(true), case .object(var stored)? = result["message"] {
             var latest = hub.samtalerConversation
             stored["mine"] = .bool(true)

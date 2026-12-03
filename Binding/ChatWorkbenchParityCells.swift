@@ -9994,11 +9994,16 @@ extension BindingPersonalChatHubCell {
 
     /// Maps the Samtaler actions to the scaffold's conversation routes. Returns
     /// nil for keys that are not Samtaler actions.
+    nonisolated static let samtalerRoutes = [
+        "conversation.select": "conversation/select", "conversation.markRead": "conversation/read",
+        "conversation.since": "conversation/since", "conversation.start": "conversation/start",
+        "conversation.joinLink.create": "conversation/join-link",
+        "conversation.joinLink.revoke": "conversation/join-link/revoke", "acceptInvite": "accept"]
+    /// Sent by `BindingSamtalerLive.send`.
+    nonisolated static let samtalerSendRoute = "conversation/send"
+
     func handleSamtalerSet(key: String, value: ValueType) async -> ValueType? {
-        let routes = ["conversation.select": "conversation/select", "conversation.markRead": "conversation/read",
-                      "conversation.since": "conversation/since", "conversation.start": "conversation/start",
-                      "conversation.joinLink.create": "conversation/join-link",
-                      "conversation.joinLink.revoke": "conversation/join-link/revoke", "acceptInvite": "accept"]
+        let routes = Self.samtalerRoutes
         if key == "conversation.send" { return await samtaler.send(value: value, hub: self) }
         guard let path = routes[key], let transport = chatTransport else { return nil }
         var payload = BindingChatValue.object(value) ?? [:]

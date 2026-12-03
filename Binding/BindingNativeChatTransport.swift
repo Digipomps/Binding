@@ -18,6 +18,13 @@ actor BindingNativeChatTransport: BindingChatTransport {
     private let requesterUUID: String
     init(requesterUUID: String) { self.requesterUUID = requesterUUID }
 
+    /// Routes this transport may call. Must match the scaffold's list in
+    /// CellScaffold `NativeChatAuthentication.swift`.
+    static let allowedPaths: Set<String> = [
+        "state", "identity", "invite", "accept", "decline", "send", "block", "unblock",
+        "collaboration/prepare-external", "collaboration/identity-binding/approve",
+        "collaboration/identity-binding/reject", "collaboration/grant/revoke"]
+
     // Runs on the transport actor, never on the state reader's executor. This
     // is only a readiness hint; request still performs every authorization check.
     func canRefreshSharedChat() async -> Bool {
@@ -44,10 +51,7 @@ actor BindingNativeChatTransport: BindingChatTransport {
               let vault = identity.identityVault, await vault.identityExistInVault(identity),
               identity.homeVaultReference == (await vault.identityVaultReference()) else { throw C.Failure.denied }
         let prefix = "/personal-copilot-v1/chat/api/"
-        let allowed = ["state", "identity", "invite", "accept", "decline", "send", "block", "unblock",
-                       "collaboration/prepare-external", "collaboration/identity-binding/approve",
-                       "collaboration/identity-binding/reject", "collaboration/grant/revoke"]
-        guard allowed.contains(path), let origin = URL(string: entry.origin), origin.scheme == "https",
+        guard Self.allowedPaths.contains(path), let origin = URL(string: entry.origin), origin.scheme == "https",
               origin.path.isEmpty, origin.query == nil, origin.fragment == nil, origin.user == nil else { throw C.Failure.denied }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false; configuration.httpCookieStorage = nil; configuration.urlCache = nil
