@@ -1,6 +1,9 @@
 import SwiftUI
 import Combine
 import CellBase
+#if DEBUG && os(macOS)
+import CellApple
+#endif
 
 enum BindingDiagnosticSeverity: String, Hashable {
     case info
@@ -843,7 +846,8 @@ private nonisolated final class BindingBridgeCheckEvents: @unchecked Sendable {
 
 private nonisolated enum BindingBridgeCheckFailure: String, Error {
     case routeUnavailable = "Identitetsruten er utilgjengelig."
-    case identityUnavailable = "Bindings eksisterende private identitet er utilgjengelig."
+    case identityUnavailable = "Den aktive flaten mangler en requester med signeringsnøkkel."
+    case requesterChanged = "Flaten skiftet requester under kontrollen."
     case unauthenticated = "Broen mangler en autentisert kanal."
     case connectionChanged = "En transporthendelse avbrøt kontrollen på identitetsruten."
     case invalidDescriptor = "Agenten returnerte en ugyldig identitetsbeskrivelse."
@@ -852,6 +856,7 @@ private nonisolated enum BindingBridgeCheckFailure: String, Error {
 
 @MainActor
 private struct BindingBridgeCheck: View {
+    @EnvironmentObject private var porthole: PortholeViewModel
     @State private var runID: UUID?
     @State private var status = ""
 
@@ -870,9 +875,11 @@ private struct BindingBridgeCheck: View {
             var stage = "Henter identitet og rute"
             status = stage
             do {
-                guard let requester = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: false) else {
+                guard let requester = await porthole.executionRequesterIdentity(),
+                      requester.signingPublicKeyFingerprint != nil else {
                     throw BindingBridgeCheckFailure.identityUnavailable
                 }
+                let originalRequester = requester.publicIdentitySnapshot()
                 guard let resolver = CellBase.defaultCellResolver as? CellResolver,
                       let endpoint = AgentLocalControlBridgeEndpointSupport.rewriteEndpoint("cell:///agent/identity"),
                       let route = URL(string: endpoint), route.scheme == "ws", route.query == nil else {
@@ -917,11 +924,15 @@ private struct BindingBridgeCheck: View {
                     let observed = uuid + "." + publicKey
                     guard identity == nil || identity == observed else { throw BindingBridgeCheckFailure.changedDescriptor }
                     identity = observed
+                    guard let activeRequester = await porthole.executionRequesterIdentity(),
+                          originalRequester.referencesSameSigningIdentity(as: activeRequester) else {
+                        throw BindingBridgeCheckFailure.requesterChanged
+                    }
                     guard bridge.hasAuthenticatedChannel else { throw BindingBridgeCheckFailure.unauthenticated }
                     try events.checkAfterAdmission()
                 }
                 try Task.checkCancellation()
-                finish(id, "Tre lesinger godkjent på samme bro, med 60 sekunders pause og null observerte brudd.", .info)
+                finish(id, "Tre lesinger godkjent med flatens requester på samme bro, med 60 sekunders pause og null observerte brudd.", .info)
             } catch {
                 guard !Task.isCancelled else { return }
                 let reason = (error as? BindingBridgeCheckFailure)?.rawValue ?? String(describing: type(of: error))
