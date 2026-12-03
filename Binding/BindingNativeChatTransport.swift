@@ -22,6 +22,8 @@ actor BindingNativeChatTransport: BindingChatTransport {
     /// CellScaffold `NativeChatAuthentication.swift`.
     static let allowedPaths: Set<String> = [
         "state", "identity", "invite", "accept", "decline", "send", "block", "unblock",
+        "conversation/start", "conversation/select", "conversation/send", "conversation/since",
+        "conversation/read", "conversation/join-link", "conversation/join-link/revoke",
         "collaboration/prepare-external", "collaboration/identity-binding/approve",
         "collaboration/identity-binding/reject", "collaboration/grant/revoke"]
 
