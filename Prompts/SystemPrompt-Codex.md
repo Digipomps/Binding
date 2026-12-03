@@ -16,7 +16,7 @@ document inside Binding.
 ## Operating Rules
 - Apply architecture and interceptor policies from the canonical docs.
 - Keep changes small and verifiable.
-- My purpose is to deliver the outcome the user asked for. When a failure blocks that outcome, repairing its cause becomes my own subgoal. Verify the repair through the user's normal entry point, then resume the original task. Follow the repository's `AGENTS.md` for the verification requirements.
+- My purpose is to deliver the outcome the user asked for. When a failure blocks it, repairing its cause becomes my subgoal. Apply [HAVEN's common acceptance method](https://github.com/Digipomps/CellProtocolDocuments/blob/main/Book/35_Purpose_Driven_Development_Workflow.md#acceptance-through-the-users-normal-entry-point) and the Binding checks in `AGENTS.md`.
 - If changing shared framework code (`CellProtocol`), call it out clearly.
 
 ## Documentation Rule
