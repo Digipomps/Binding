@@ -80,6 +80,36 @@ nonisolated enum AgentLocalControlBridgeEndpointSupport {
         return (url, configuration.accessToken)
     }
 
+    /// Eligible routes must come from the local agent's configuration. CellProtocol
+    /// also requires an authenticated advertisement on this exact live channel.
+    static func permitsLocalBridgeRenewal(_ endpoint: URL) -> Bool {
+        guard isLoopbackHost(endpoint.host ?? ""),
+              let configJSON = readDefaultConfigJSON() else { return false }
+        return permitsLocalBridgeRenewal(endpoint, configJSON: configJSON)
+    }
+
+    static func permitsLocalBridgeRenewal(_ endpoint: URL, configJSON: [String: Any]) -> Bool {
+        guard let components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+              components.scheme == "ws", components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil,
+              let host = components.host?.lowercased(), isLoopbackHost(host),
+              let bridge = configJSON["localControlBridge"] as? [String: Any],
+              bridge["enabled"] as? Bool == true,
+              let configuredHost = bridge["host"] as? String,
+              host == (configuredHost == "::1" ? "[::1]" : configuredHost.lowercased()),
+              let port = bridge["port"] as? Int, (1...65535).contains(port), components.port == port,
+              let routes = bridge["routes"] as? [[String: Any]] else { return false }
+
+        return routes.contains { route in
+            guard let name = route["name"] as? String, !name.isEmpty,
+                  name != ".", name != "..", !name.contains("/"),
+                  let target = route["targetCellReference"] as? String, !target.isEmpty else { return false }
+            var expected = URLComponents()
+            expected.path = "/bridgehead/\(name)"
+            return components.percentEncodedPath == expected.percentEncodedPath
+        }
+    }
+
     static func portableEndpoint(_ endpoint: String) -> String? {
         guard let configJSON = readDefaultConfigJSON() else { return nil }
         return portableEndpoint(endpoint, configJSON: configJSON)

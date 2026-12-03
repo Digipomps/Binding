@@ -549,6 +549,9 @@ enum BindingRuntimeBootstrap {
         }
 
         let resolver = CellResolver.sharedInstance
+        resolver.setLocalBridgeRenewalPolicy { endpoint in
+            AgentLocalControlBridgeEndpointSupport.permitsLocalBridgeRenewal(endpoint)
+        }
         if !(CellBase.defaultCellResolver is CellResolver) {
             CellBase.defaultCellResolver = resolver
         }

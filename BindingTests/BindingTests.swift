@@ -7177,6 +7177,40 @@ struct BindingTests {
         }
     }
 
+    @Test func channelRenewalUsesOnlyExplicitConfiguredAgentRoutes() throws {
+        var bridge: [String: Any] = [
+            "enabled": true, "host": "127.0.0.1", "port": 43211,
+            "routes": [["name": "agent-identity", "targetCellReference": "agent/identity"]]
+        ]
+        let route = "ws://127.0.0.1:43211/bridgehead/agent-identity"
+        func permits(_ raw: String) throws -> Bool {
+            AgentLocalControlBridgeEndpointSupport.permitsLocalBridgeRenewal(
+                try #require(URL(string: raw)), configJSON: ["localControlBridge": bridge]
+            )
+        }
+        #expect(try permits(route))
+        for other in [
+            route + "?token=old", route + "#fragment", route + "/", route + "?",
+            "ws://127.0.0.1:43110/bridgehead/agent-identity",
+            "ws://localhost:43211/bridgehead/agent-identity",
+            "ws://example.org:43211/bridgehead/agent-identity",
+            "ws://user@127.0.0.1:43211/bridgehead/agent-identity",
+            "ws://127.0.0.1:43211/bridgehead/agent-supervisor",
+            "ws://127.0.0.1:43211/bridgehead/%61gent-identity",
+            "wss://127.0.0.1:43211/bridgehead/agent-identity"
+        ] {
+            #expect(try !permits(other))
+        }
+        bridge["host"] = "::1"
+        #expect(try permits("ws://[::1]:43211/bridgehead/agent-identity"))
+        bridge["host"] = "127.0.0.1"
+        bridge["enabled"] = false
+        #expect(try !permits(route))
+        bridge["enabled"] = true
+        bridge["routes"] = []
+        #expect(try !permits(route))
+    }
+
     @Test func remoteOwnerPublishedConfigurationCannotSelectLocalControlPlane() {
         let forbiddenEndpoints = [
             "cell:///agent/network/sentinel",
