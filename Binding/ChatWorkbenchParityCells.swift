@@ -10007,14 +10007,24 @@ extension BindingPersonalChatHubCell {
     func handleSamtalerSet(key: String, value: ValueType) async -> ValueType? {
         let routes = Self.samtalerRoutes
         if key == "conversation.send" { return await samtaler.send(value: value, hub: self) }
+        if key == "conversation.setInviteName" {
+            if case .string(let name) = value { samtaler.inviteName = name }
+            return .object(["ok": .bool(true)])
+        }
         guard let path = routes[key], let transport = chatTransport else { return nil }
         var payload = BindingChatValue.object(value) ?? [:]
         if case .string(let id) = value { payload = ["threadID": .string(id)] }
+        // One link, one person: the name typed in «Hvem er lenken til?» (HD-0529).
+        if path == "conversation/join-link", payload["recipientLabel"] == nil {
+            let name = samtaler.inviteName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { payload["recipientLabel"] = .string(name) }
+        }
         let result = (try? await transport.request(path, payload: payload)) ?? ["ok": .bool(false)]
         if ["conversation/select", "conversation/start", "accept", "conversation/join-link", "conversation/join-link/revoke",
             "conversation/join-link/approve", "conversation/join-link/decline"].contains(path) {
             _ = await refreshSharedChat()
         }
+        if path == "conversation/join-link", result["ok"] == .bool(true) { samtaler.inviteName = "" }
         BindingSamtalerLive.changed()
         return .object(result)
     }

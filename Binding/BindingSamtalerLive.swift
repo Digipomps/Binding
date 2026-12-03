@@ -25,6 +25,13 @@ final class BindingSamtalerLive: @unchecked Sendable {
     private var live = SamtalerLiveState()
     private var subscriptions: [String: AnyCancellable] = [:]
     private var connecting: Set<String> = []
+    private var typedInviteName = ""
+
+    /// «Hvem er lenken til?»: kept on the device and sent with «Lag lenke».
+    var inviteName: String {
+        get { lock.withLock { typedInviteName } }
+        set { lock.withLock { typedInviteName = newValue } }
+    }
 
     /// Tell the visible Samtaler canvas to read the hub again (main thread).
     static func changed() {
