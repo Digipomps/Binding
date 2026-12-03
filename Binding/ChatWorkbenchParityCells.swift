@@ -9998,7 +9998,9 @@ extension BindingPersonalChatHubCell {
         "conversation.select": "conversation/select", "conversation.markRead": "conversation/read",
         "conversation.since": "conversation/since", "conversation.start": "conversation/start",
         "conversation.joinLink.create": "conversation/join-link",
-        "conversation.joinLink.revoke": "conversation/join-link/revoke", "acceptInvite": "accept"]
+        "conversation.joinLink.revoke": "conversation/join-link/revoke",
+        "conversation.joinLink.approve": "conversation/join-link/approve",
+        "conversation.joinLink.decline": "conversation/join-link/decline", "acceptInvite": "accept"]
     /// Sent by `BindingSamtalerLive.send`.
     nonisolated static let samtalerSendRoute = "conversation/send"
 
@@ -10009,7 +10011,8 @@ extension BindingPersonalChatHubCell {
         var payload = BindingChatValue.object(value) ?? [:]
         if case .string(let id) = value { payload = ["threadID": .string(id)] }
         let result = (try? await transport.request(path, payload: payload)) ?? ["ok": .bool(false)]
-        if ["conversation/select", "conversation/start", "accept", "conversation/join-link", "conversation/join-link/revoke"].contains(path) {
+        if ["conversation/select", "conversation/start", "accept", "conversation/join-link", "conversation/join-link/revoke",
+            "conversation/join-link/approve", "conversation/join-link/decline"].contains(path) {
             _ = await refreshSharedChat()
         }
         BindingSamtalerLive.changed()
