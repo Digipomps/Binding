@@ -12,6 +12,7 @@
 //
 
 import Foundation
+import CellBase
 
 /// What a surface says about itself. Built from a catalog entry here and, on
 /// a scaffold, from the same fields there.
@@ -24,6 +25,9 @@ nonisolated struct HavenSurfaceDescriptor: Equatable, Sendable {
     var tags: [String]
     var interests: [String]
     var sourceCellEndpoint: String
+    /// The surface's declared purpose refs, in `PurposeRefNotation` form. Empty
+    /// when the configuration declares none; such a surface is found on words.
+    var purposeRefs: [String] = []
 
     var shownName: String {
         let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -35,6 +39,9 @@ nonisolated struct HavenSurfaceMatch: Equatable, Sendable {
     var descriptor: HavenSurfaceDescriptor
     var score: Double
     var matchedTerms: [String]
+    /// The descriptor refs the query's refs hit. Non-empty means the match
+    /// ranks above every word-only match (G1 §6.4).
+    var matchedRefs: [String] = []
 }
 
 nonisolated struct HavenSurfaceDescriptionIssue: Equatable, Sendable, CustomStringConvertible {
@@ -98,13 +105,74 @@ nonisolated enum HavenSurfaceRelevance {
         token.count > 6 ? String(token.prefix(5)) : token
     }
 
+    // MARK: Purpose refs
+
+    /// Weight of a query ref equal to one of the surface's refs.
+    static let exactRefWeight = 4.0
+    /// Weight of a surface ref that sits under the query's ref
+    /// (`purpose://relations.invite` under `purpose://relations`).
+    static let narrowerRefWeight = 3.5
+    // Both are above the highest word score (3.0: every prompt word in the
+    // name), so a ref hit always ranks above words alone.
+
+    /// The refs a query asks for: those the caller read (a classifier, a
+    /// payload's `purposeRefs`) and those written in the prompt. All go
+    /// through `PurposeRefNotation.normalizeForm`; an explicit ref without
+    /// the notation's form becomes `purpose://prompt.unknown`, which no
+    /// surface declares (G1 §6.2). Words in the prompt that are not refs are
+    /// left to word matching.
+    static func queryRefs(prompt: String, explicit: [String]) -> [String] {
+        var refs: [String] = []
+        func add(_ ref: String) { if !refs.contains(ref) { refs.append(ref) } }
+        for raw in explicit where !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if case .success(let ref) = PurposeRefNotation.normalizeForm(raw) { add(ref) } else { add(PurposeRefNotation.unknownRef) }
+        }
+        for word in prompt.split(whereSeparator: { $0.isWhitespace }) {
+            let candidate = String(word)
+            guard candidate.hasPrefix(PurposeRefNotation.scheme) || candidate.hasPrefix("candidate.") else { continue }
+            if case .success(let ref) = PurposeRefNotation.normalizeForm(candidate) { add(ref) } else { add(PurposeRefNotation.unknownRef) }
+        }
+        return refs
+    }
+
+    /// The best ref weight between the query and the surface, and the
+    /// surface refs that were hit.
+    static func refScore(queryRefs: [String], descriptor: HavenSurfaceDescriptor) -> (weight: Double, matched: [String]) {
+        let wanted = queryRefs.filter { $0 != PurposeRefNotation.unknownRef }
+        guard !wanted.isEmpty, !descriptor.purposeRefs.isEmpty else { return (0, []) }
+        var best = 0.0
+        var matched: [String] = []
+        for ref in descriptor.purposeRefs {
+            var weight = 0.0
+            for query in wanted {
+                if ref == query { weight = max(weight, exactRefWeight) }
+                else if ref.hasPrefix(query + ".") { weight = max(weight, narrowerRefWeight) }
+            }
+            if weight > 0 {
+                best = max(best, weight)
+                matched.append(ref)
+            }
+        }
+        return (best, matched.sorted())
+    }
+
     // MARK: Scoring
 
-    /// How well the surface's own words answer the prompt. The name and the
-    /// declared interests count most; the description is what catches the
-    /// prompts nobody thought of. Normalized by prompt length so a long
+    /// How well the surface answers the query. A hit on a declared purpose
+    /// ref comes first; the surface's own words decide among equals and are
+    /// the fallback for surfaces without refs. For the words, the name and
+    /// the declared interests count most; the description is what catches
+    /// the prompts nobody thought of. Normalized by prompt length so a long
     /// sentence does not outrank a short one by accident.
-    static func score(prompt: String, descriptor: HavenSurfaceDescriptor) -> HavenSurfaceMatch {
+    static func score(prompt: String, queryRefs: [String] = [], descriptor: HavenSurfaceDescriptor) -> HavenSurfaceMatch {
+        let refs = refScore(queryRefs: queryRefs, descriptor: descriptor)
+        var match = wordScore(prompt: prompt, descriptor: descriptor)
+        match.score += refs.weight
+        match.matchedRefs = refs.matched
+        return match
+    }
+
+    static func wordScore(prompt: String, descriptor: HavenSurfaceDescriptor) -> HavenSurfaceMatch {
         let promptTokens = Array(Set(tokens(prompt)))
         guard !promptTokens.isEmpty else {
             return HavenSurfaceMatch(descriptor: descriptor, score: 0, matchedTerms: [])
@@ -139,16 +207,20 @@ nonisolated enum HavenSurfaceRelevance {
     }
 
     /// Ranked, with everything below the floor left out. `0.6` is roughly
-    /// «one weighty word matched» — below it the match is noise.
+    /// «one weighty word matched» — below it the match is noise. The query's
+    /// refs are those `queryRefs(prompt:explicit:)` reads from `queryRefs`
+    /// and the prompt.
     static func rank(
         prompt: String,
+        queryRefs explicitRefs: [String] = [],
         descriptors: [HavenSurfaceDescriptor],
         limit: Int = 5,
         floor: Double = 0.6
     ) -> [HavenSurfaceMatch] {
+        let refs = queryRefs(prompt: prompt, explicit: explicitRefs)
         var matches: [HavenSurfaceMatch] = []
         for descriptor in descriptors {
-            let match = score(prompt: prompt, descriptor: descriptor)
+            let match = score(prompt: prompt, queryRefs: refs, descriptor: descriptor)
             if match.score >= floor { matches.append(match) }
         }
         matches.sort { lhs, rhs in

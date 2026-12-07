@@ -398,7 +398,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 summary: text("summary"),
                 tags: list("tags"),
                 interests: list("interests"),
-                sourceCellEndpoint: endpoint
+                sourceCellEndpoint: endpoint,
+                purposeRefs: ConfigurationCatalogCell.declaredPurposeRefs(configuration: configuration, catalogRefs: list("purposeRefs"), purpose: purpose)
             )
         }
         if BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled {
@@ -567,6 +568,42 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         default:
             return []
         }
+    }
+
+    /// purposeref-paakrevd WP4 (TESTRESULT#dekning): how many catalog
+    /// configurations declare a valid purpose ref. Counted, not filled
+    /// (recommendation 3): surfaces without refs are still found on words.
+    /// The slug the catalog derives from the purpose text is not a declared ref.
+    func testCatalogPurposeRefCoverageIsCounted() async throws {
+        let owner = await makeStaticCatalogAuditOwnerIdentity()
+        let catalog = await ConfigurationCatalogCell(owner: owner)
+        _ = try? await catalog.set(keypath: "syncScaffoldPurposeGoals", value: .null, requester: owner)
+        guard case let .list(items) = try await catalog.get(keypath: "catalogEntries", requester: owner) else {
+            XCTFail("catalogEntries did not return a list")
+            return
+        }
+        var total = 0
+        var withDeclared: [String] = []
+        var withInvalid: [String] = []
+        for item in items {
+            guard case let .object(object) = item,
+                  case let .cellConfiguration(configuration)? = object["configuration"],
+                  case let .string(purpose)? = object["purpose"] else { continue }
+            total += 1
+            var catalogRefs: [String] = []
+            if case let .list(values)? = object["purposeRefs"] {
+                catalogRefs = values.compactMap { if case let .string(value) = $0 { return value } else { return nil } }
+            }
+            let declared = ConfigurationCatalogCell.declaredPurposeRefs(configuration: configuration, catalogRefs: catalogRefs, purpose: purpose)
+            if !declared.isEmpty { withDeclared.append("\(configuration.name): \(declared.joined(separator: ", "))") }
+            if let invalid = configuration.discovery?.invalidPurposeRefs, !invalid.isEmpty {
+                withInvalid.append("\(configuration.name): \(invalid.joined(separator: ", "))")
+            }
+        }
+        print("WP4-DEKNING: \(withDeclared.count) av \(total) konfigurasjoner har gyldige deklarerte purposeRefs; \(withInvalid.count) har refs med feil form")
+        if !withDeclared.isEmpty { print("WP4-DEKNING med refs:\n  " + withDeclared.sorted().joined(separator: "\n  ")) }
+        if !withInvalid.isEmpty { print("WP4-DEKNING feil form:\n  " + withInvalid.sorted().joined(separator: "\n  ")) }
+        XCTAssertGreaterThan(total, 0, "the catalog must have entries to count")
     }
 
     func testConfigurationCatalogSkeletonsPassStaticStructureAudit() async throws {
