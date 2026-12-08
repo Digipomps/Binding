@@ -9572,6 +9572,10 @@ struct BindingTests {
                 append(audio.modifiers)
             case .AudioQueue(let queue):
                 append(queue.modifiers)
+            case .TimeInput(let input):
+                append(input.modifiers)
+            case .DateInput(let input):
+                append(input.modifiers)
             case .Spacer(let spacer):
                 append(spacer.modifiers)
             case .VStack(let stack):
