@@ -74,12 +74,13 @@ nonisolated struct BindingHavenAgentDStatusClient: Sendable {
         }
         components.path = "/onboard/status.json"
         components.fragment = nil
-        components.queryItems = [URLQueryItem(name: "token", value: accessToken)]
         guard let url = components.url else {
             throw BindingHavenAgentDRegistrationAdapterError.invalidStatusEndpoint
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
+        // Agenten leser bare Bearer-headeren (HD-0359); nøkkelen legges aldri i adressen.
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.timeoutInterval = 5
         return request

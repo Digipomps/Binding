@@ -1358,6 +1358,32 @@ struct BindingTests {
         ])
     }
 
+    /// Debug er eierens eget bygg: der skal «Utvid entiteten» → «Ber om tilgang» være
+    /// synlig, ellers lander «Svar i HAVEN» fra HAVEN Agent på en flate uten forespørselen.
+    @Test func appStoreGateIsOffInDebugUnlessAskedForAndAlwaysOnInRelease() {
+        #if DEBUG
+        #expect(BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled(
+            environment: [:], launchArguments: [], conferenceDemoMenusEnabled: false
+        ) == false)
+        #expect(BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled(
+            environment: [:], launchArguments: ["--app-store-gate"], conferenceDemoMenusEnabled: false
+        ))
+        #expect(BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled(
+            environment: ["BINDING_ENABLE_APP_STORE_GATE": "1"], launchArguments: [], conferenceDemoMenusEnabled: false
+        ))
+        #expect(BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled(
+            environment: [:], launchArguments: ["--app-store-gate"], conferenceDemoMenusEnabled: true
+        ) == false)
+        #expect(BindingPersonalCopilotDestination.visibleDestinations(
+            appStoreCatalogGateEnabled: false
+        ).contains(.extendEntity))
+        #else
+        #expect(BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled(
+            environment: [:], launchArguments: [], conferenceDemoMenusEnabled: true
+        ))
+        #endif
+    }
+
     @Test func conferenceDemoMenusCanBePersistentlyEnabledInDebugBuilds() {
         #if DEBUG
         #expect(BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled(
@@ -7046,7 +7072,8 @@ struct BindingTests {
             #expect(components.host == "127.0.0.1")
             #expect(components.port == 43110)
             #expect(components.path == "/bridgehead/network-sentinel")
-            #expect(components.queryItems?.contains { $0.name == "token" && $0.value == "test token" } == true)
+            // HD-0359: agentens bro avviser en URL med query; nøkkelen skal aldri stå i adressen.
+            #expect(components.query == nil)
         }
 
         func collectButtons(in element: SkeletonElement) -> [SkeletonButton] {

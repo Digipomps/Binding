@@ -29,12 +29,10 @@ final class AgentEnrollmentCell: GeneralCell {
             guard let routeName = routeNamesByTarget[target] else {
                 return nil
             }
-            guard var components = URLComponents(string: "\(websocketBaseURL)/\(routeName)") else {
+            guard let components = URLComponents(string: "\(websocketBaseURL)/\(routeName)") else {
                 return nil
             }
-            if let accessToken, !accessToken.isEmpty {
-                components.queryItems = [URLQueryItem(name: "token", value: accessToken)]
-            }
+            // Ingen nøkkel i adressen: agentens bro (HD-0359) avviser en URL med query og krever kanalautentisering.
             return components.url?.absoluteString
         }
     }
@@ -1384,7 +1382,8 @@ private enum CanonicalJSONValue {
     }
 }
 
-private enum JCSCanonicalizer {
+/// Delt med verktøylenkene (`BindingToolLinkController`): samme JCS som entitetslenken.
+enum JCSCanonicalizer {
     nonisolated static func canonicalizeRemovingTopLevelKeys(_ jsonData: Data, keys: Set<String>) throws -> Data {
         try CanonicalJSONValue.parse(jsonData: jsonData)
             .removingTopLevelKeys(keys)
