@@ -873,12 +873,14 @@ private struct BindingBridgeCheck: View {
         .task(id: runID) {
             guard let id = runID else { return }
             var stage = "Henter identitet og rute"
+            var checkedRequester: Identity?
             status = stage
             do {
                 guard let requester = await porthole.executionRequesterIdentity(),
                       requester.signingPublicKeyFingerprint != nil else {
                     throw BindingBridgeCheckFailure.identityUnavailable
                 }
+                checkedRequester = requester
                 let originalRequester = requester.publicIdentitySnapshot()
                 guard let resolver = CellBase.defaultCellResolver as? CellResolver,
                       let endpoint = AgentLocalControlBridgeEndpointSupport.rewriteEndpoint("cell:///agent/identity"),
@@ -935,7 +937,12 @@ private struct BindingBridgeCheck: View {
                 finish(id, "Tre lesinger godkjent med flatens requester på samme bro, med 60 sekunders pause og null observerte brudd.", .info)
             } catch {
                 guard !Task.isCancelled else { return }
-                let reason = (error as? BindingBridgeCheckFailure)?.rawValue ?? String(describing: type(of: error))
+                // Name the error itself, not only its type: «Failure» told the owner nothing (HD-0527).
+                var reason = (error as? BindingBridgeCheckFailure)?.rawValue ?? String(describing: error)
+                if let cause = await Self.pairingCause(for: checkedRequester) {
+                    reason += " " + cause
+                }
+                guard !Task.isCancelled else { return }
                 finish(id, "\(stage) feilet. \(reason)", .error)
             }
         }
@@ -945,6 +952,18 @@ private struct BindingBridgeCheck: View {
             finish(id, "Tidsavbrudd. Siste trinn var «\(status)».", .error)
         }
         .onDisappear { runID = nil }
+    }
+
+    /// Why the agent turned the surface away, when the agent itself can tell: it admits one paired
+    /// operator, and the surface may be using another identity (the owner after Face ID, while the
+    /// agent was paired with the startup identity). The agent reports the paired key; nothing is guessed.
+    private static func pairingCause(for requester: Identity?) async -> String? {
+        guard let requester, let hereKey = ToolLinkSigner.publicKey(of: requester) else { return nil }
+        let links = BindingToolLinkController()
+        _ = await links.refresh(ownerKey: hereKey, timeout: 5)
+        guard links.pairingState() == .elsewhere else { return nil }
+        return "Årsak: HAVEN Agent er paret med en annen identitet enn den flaten bruker nå (nøkkel \(ToolLinkCrypto.fingerprint(of: hereKey))). "
+            + "Løsning: åpne paringsvinduet (haven-agentd open-pairing-window), gå til «Utvid entiteten» og trykk «Par agenten med denne HAVEN-en»."
     }
 
     private func finish(_ id: UUID, _ message: String, _ severity: BindingDiagnosticSeverity) {
