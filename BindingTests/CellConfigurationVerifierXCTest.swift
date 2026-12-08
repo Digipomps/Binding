@@ -730,6 +730,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
             inspectVisibleText(text.text, at: path, report: &report)
         case .AttachmentField:
             report.inputCount += 1
+        case .TimeInput, .DateInput:
+            report.inputCount += 1
         case .FileUpload:
             report.inputCount += 1
         case .TextField(let field):
