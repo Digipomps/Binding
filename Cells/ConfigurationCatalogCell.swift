@@ -3496,6 +3496,10 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
     }
 
     private func slugify(_ value: String) -> String {
+        Self.slug(value)
+    }
+
+    nonisolated static func slug(_ value: String) -> String {
         let lowered = value.lowercased()
         let scalars = lowered.unicodeScalars.map { scalar -> Character in
             if CharacterSet.alphanumerics.contains(scalar) { return Character(String(scalar)) }
@@ -3509,6 +3513,17 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
 
     private func portablePurposeRef(for purpose: String) -> String {
         "purpose://\(slugify(purpose))"
+    }
+
+    /// The purpose refs a configuration declares itself, in `PurposeRefNotation`
+    /// form: its `discovery.purposeRefs` and the catalog contract's
+    /// `purposeRefs`. The ref the catalog derives from the purpose text when
+    /// none is declared (`purpose://<slug>`) is left out: it is the words again,
+    /// and ranking it as a ref would put word matches above word matches.
+    nonisolated static func declaredPurposeRefs(configuration: CellConfiguration, catalogRefs: [String]?, purpose: String) -> [String] {
+        let derived = "purpose://\(slug(purpose))"
+        let raw = (configuration.discovery?.purposeRefs ?? []) + (catalogRefs ?? []).filter { $0 != derived }
+        return PurposeRefNotation.partition(raw).valid
     }
 
     private func portableInterestRef(for interest: String) -> String {
@@ -4541,8 +4556,19 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
         pushFlowElement(selectedFlow, requester: requester)
     }
 
-    /// `{prompt, limit?}` → the surfaces whose own words match the prompt,
-    /// ranked by `HavenSurfaceRelevance`. Pure with respect to catalog state.
+    /// The refs a matching query names, `purposeRefs` (list) or `purposeRef`
+    /// (string). Read as written; `HavenSurfaceRelevance.queryRefs` puts them
+    /// through `PurposeRefNotation`.
+    private func extractMatchingPurposeRefs(from payload: ValueType) -> [String] {
+        guard case let .object(object) = payload else { return [] }
+        var refs = extractStringList(from: object["purposeRefs"]) ?? []
+        if case let .string(ref)? = object["purposeRef"] { refs.append(ref) }
+        return refs
+    }
+
+    /// `{prompt, purposeRefs?, limit?}` → the surfaces that answer the query,
+    /// ranked by `HavenSurfaceRelevance`: a hit on a declared purpose ref first,
+    /// then the surfaces' own words. Pure with respect to catalog state.
     private func queryMatchingSurfaces(_ payload: ValueType) -> ValueType {
         let prompt = extractMatchingPrompt(from: payload) ?? ""
         let limit: Int = {
@@ -4558,10 +4584,16 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
                 summary: entry.summary,
                 tags: entry.tags ?? [],
                 interests: entry.interests,
-                sourceCellEndpoint: entry.sourceCellEndpoint
+                sourceCellEndpoint: entry.sourceCellEndpoint,
+                purposeRefs: Self.declaredPurposeRefs(configuration: entry.configuration, catalogRefs: entry.purposeRefs, purpose: entry.purpose)
             ))
         }
-        let ranked = HavenSurfaceRelevance.rank(prompt: prompt, descriptors: descriptors.map(\.1), limit: limit)
+        let ranked = HavenSurfaceRelevance.rank(
+            prompt: prompt,
+            queryRefs: extractMatchingPurposeRefs(from: payload),
+            descriptors: descriptors.map(\.1),
+            limit: limit
+        )
         let matches: [ValueType] = ranked.compactMap { match in
             guard let entry = descriptors.first(where: { $0.1 == match.descriptor })?.0 else { return nil }
             return .object([
@@ -4576,6 +4608,7 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
                 "interests": .list(entry.interests.map(ValueType.string)),
                 "tags": .list((entry.tags ?? []).map(ValueType.string)),
                 "purposeRefs": .list((entry.purposeRefs ?? []).map(ValueType.string)),
+                "matchedPurposeRefs": .list(match.matchedRefs.map(ValueType.string)),
                 "hasSkeleton": .bool(entry.configuration.skeleton != nil),
                 "authRequired": .bool(entry.authRequired ?? false),
                 "score": .float(match.score),

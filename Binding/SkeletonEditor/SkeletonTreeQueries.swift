@@ -38,6 +38,8 @@ enum SkeletonTreeQueries {
         case .Grid(let grid): return grid.modifiers
         case .Toggle(let toggle): return toggle.modifiers
         case .Picker(let picker): return picker.modifiers
+        case .TimeInput(let input): return input.modifiers
+        case .DateInput(let input): return input.modifiers
         case .Tabs(let tabs): return tabs.modifiers
         case .NavigationBar(let navigationBar): return navigationBar.modifiers
         case .Visualization(let visualization): return visualization.modifiers
@@ -77,6 +79,8 @@ enum SkeletonTreeQueries {
         case .Grid: return "Grid"
         case .Toggle: return "Toggle"
         case .Picker: return "Picker"
+        case .TimeInput: return "TimeInput"
+        case .DateInput: return "DateInput"
         case .Tabs: return "Tabs"
         case .NavigationBar: return "NavigationBar"
         case .Visualization: return "Visualization"

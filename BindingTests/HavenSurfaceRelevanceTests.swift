@@ -85,4 +85,67 @@ import Foundation
             #expect(HavenSurfaceRelevance.rank(prompt: probe, descriptors: all).first?.descriptor.name == descriptor.name, Comment(rawValue: probe))
         }
     }
+
+    // MARK: T4 — purpose refs rank above words (purposeref-paakrevd A4, G1 §6.4)
+
+    /// A surface whose own words echo the prompt, and that declares no ref.
+    private let wordsOnly = HavenSurfaceDescriptor(
+        name: "Inviter folk",
+        displayName: "Inviter folk fra adresseboka",
+        purpose: "Inviter folk fra adresseboka",
+        purposeDescription: "Inviter folk fra adresseboka, og se hvem fra adresseboka som allerede er invitert.",
+        summary: "Inviter folk.",
+        tags: ["inviter", "folk", "adresseboka"],
+        interests: ["invitasjon"],
+        sourceCellEndpoint: "cell:///InviteWords"
+    )
+
+    private func withRef(_ descriptor: HavenSurfaceDescriptor, _ refs: [String]) -> HavenSurfaceDescriptor {
+        var copy = descriptor
+        copy.purposeRefs = refs
+        return copy
+    }
+
+    @Test func aSurfaceWithTheRightRefBeatsOneWithOnlySimilarWords() {
+        let relationsWithRef = withRef(relations, ["purpose://relations.invite"])
+        let all = [wordsOnly, relationsWithRef, scanner, vault]
+        let prompt = "inviter folk fra adresseboka"
+
+        // Without a ref in the query the words decide, as before.
+        #expect(HavenSurfaceRelevance.rank(prompt: prompt, descriptors: all).first?.descriptor.name == "Inviter folk")
+
+        // The query's ref, read by the caller, puts the declared surface first.
+        let ranked = HavenSurfaceRelevance.rank(prompt: prompt, queryRefs: ["purpose://relations.invite"], descriptors: all)
+        #expect(ranked.first?.descriptor.name == "Relations Workbench")
+        #expect(ranked.first?.matchedRefs == ["purpose://relations.invite"])
+        #expect(ranked.contains { $0.descriptor.name == "Inviter folk" }, "word matches stay as the fallback below the ref hit")
+
+        // A ref written in the prompt itself counts the same.
+        #expect(HavenSurfaceRelevance.rank(prompt: "purpose://relations.invite inviter folk fra adresseboka", descriptors: all).first?.descriptor.name == "Relations Workbench")
+    }
+
+    @Test func aRefHitOnANarrowerPurposeStillRanksAboveWords() {
+        let relationsWithRef = withRef(relations, ["purpose://relations.invite"])
+        let ranked = HavenSurfaceRelevance.rank(prompt: "inviter folk fra adresseboka", queryRefs: ["purpose://relations"], descriptors: [wordsOnly, relationsWithRef])
+        #expect(ranked.first?.descriptor.name == "Relations Workbench")
+    }
+
+    @Test func aSurfaceWithoutRefsIsStillFoundByItsWords() {
+        let all = [relations, scanner, withRef(vault, ["purpose://notes.ideas"])]
+        let ranked = HavenSurfaceRelevance.rank(prompt: "hvem i nærheten kan jeg be om kontakt", queryRefs: ["purpose://relations.invite"], descriptors: all)
+        #expect(ranked.first?.descriptor.name == "Entity Scanner")
+        #expect(ranked.first?.matchedRefs == [])
+    }
+
+    @Test func queryRefsAreReadWithPurposeRefNotation() {
+        // The legacy candidate form is rewritten, trailing punctuation dropped.
+        #expect(HavenSurfaceRelevance.queryRefs(prompt: "finn purpose://candidate.relations.invite.", explicit: []) == ["purpose://relations.invite"])
+        #expect(HavenSurfaceRelevance.queryRefs(prompt: "", explicit: [" purpose://relations.invite "]) == ["purpose://relations.invite"])
+        // A ref without the notation's form matches nothing (G1 §6.2: prompt.unknown).
+        #expect(HavenSurfaceRelevance.queryRefs(prompt: "", explicit: ["purpose://Relations Invite"]) == ["purpose://prompt.unknown"])
+        #expect(HavenSurfaceRelevance.queryRefs(prompt: "inviter folk", explicit: []) == [])
+        let relationsWithRef = withRef(relations, ["purpose://relations.invite"])
+        let ranked = HavenSurfaceRelevance.rank(prompt: "", queryRefs: ["purpose://Relations Invite"], descriptors: [relationsWithRef])
+        #expect(ranked.isEmpty)
+    }
 }
