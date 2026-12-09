@@ -221,6 +221,7 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
 
         var failures: [String] = []
         var unverifiedRemote: [String] = []
+        var unverifiedOwnerOnly: [String] = []
         var verifiedCount = 0
 
         for entry in offered {
@@ -242,6 +243,17 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 // genuinely broken surface cannot hide behind this.
                 if Self.isRemoteEndpoint(entry.endpoint), Self.isTransportError(error) {
                     unverifiedRemote.append("\(entry.name) [\(entry.endpoint)]: \(Self.transportSummary(error))")
+                    continue
+                }
+                // A remote cell whose agreement this test identity cannot meet
+                // (state `signContract`: the contract asks for an owner or an
+                // invited relation) is private by design, e.g. a participant's own
+                // Arendalsuka program. The test has no such identity, so the
+                // surface is not verified here; it is counted and printed on its
+                // own. An explicit `denied`, or any rejection from a local
+                // endpoint, still fails.
+                if Self.isRemoteEndpoint(entry.endpoint), Self.requiresOwnership(error) {
+                    unverifiedOwnerOnly.append("\(entry.name) [\(entry.endpoint)]: \(error)")
                     continue
                 }
                 failures.append("\(entry.name) [\(entry.endpoint)]: threw \(error)")
@@ -268,6 +280,10 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
             }
         }
 
+        if !unverifiedOwnerOnly.isEmpty {
+            print("Ikke verifisert, krever eierskap:\n" + unverifiedOwnerOnly.joined(separator: "\n"))
+        }
+
         if !unverifiedRemote.isEmpty {
             // Printed, never silent: a reader of the log must be able to see
             // exactly which surfaces this run did not actually cover.
@@ -277,7 +293,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         XCTAssertTrue(
             failures.isEmpty,
             "\(failures.count) of \(offered.count) offered configurations are not fully loadable "
-                + "(verified \(verifiedCount), \(unverifiedRemote.count) skipped as unreachable):\n"
+                + "(verified \(verifiedCount), \(unverifiedRemote.count) skipped as unreachable, "
+                + "\(unverifiedOwnerOnly.count) skipped as owner-only):\n"
                 + failures.joined(separator: "\n")
         )
     }
@@ -508,6 +525,16 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
             || text.contains("notconnected")
             || text.contains("could not connect")
             || text.contains("network connection was lost")
+    }
+
+    /// The remote scaffold answered, but its agreement asks for something this
+    /// identity cannot give (owner or invited relation). Deliberately narrow:
+    /// only `contractRejected(_, "signContract")`, never `denied` or other states.
+    private static func requiresOwnership(_ error: Error) -> Bool {
+        if case let RemoteEndpointAccessSupport.AccessError.contractRejected(_, state) = error {
+            return state == ConnectState.signContract.rawValue
+        }
+        return false
     }
 
     private static func transportSummary(_ error: Error) -> String {
