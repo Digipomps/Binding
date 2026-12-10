@@ -319,6 +319,14 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
     /// Loads per surface; the median is what is judged against the budget.
     static let loadAttemptsPerSurface = 5
 
+    /// User + system CPU of the test process, to tell work from waiting.
+    static func processCPUMilliseconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func ms(_ t: timeval) -> Double { Double(t.tv_sec) * 1_000 + Double(t.tv_usec) / 1_000 }
+        return ms(usage.ru_utime) + ms(usage.ru_stime)
+    }
+
     static func slowestReferences(_ report: CellConfigurationVerifier.ContractReport) -> String {
         report.referenceResolutions
             .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
@@ -376,6 +384,39 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 let report = median.report
                 timings.append((entry.name, ms))
                 if Self.knownSlowSurfaces[entry.name] != nil {
+                    // HD-0639 diagnosis: each report above uses a new identity, so
+                    // identity-unique cells are built anew every time. Measure the
+                    // same surface for one identity that already has its cells,
+                    // and the bare construction of the chat hub. Printed only.
+                    let stable = "verifier-timing-\(entry.name)"
+                    _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: stable)
+                    var warm: [Double] = []
+                    var warmReport: CellConfigurationVerifier.ContractReport?
+                    for _ in 0..<Self.loadAttemptsPerSurface {
+                        let start = clock.now
+                        warmReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: stable)
+                        let elapsed = clock.now - start
+                        warm.append(Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15)
+                    }
+                    warm.sort()
+                    print(String(
+                        format: "Known slow %@, same identity: median %.0f ms of %d (min %.0f, max %.0f); references: %@",
+                        entry.name, warm[warm.count / 2], warm.count, warm.first!, warm.last!, warmReport.map(Self.slowestReferences) ?? "-"
+                    ))
+                    if entry.name == "Co-Pilot" {
+                        var construct: [Double] = []
+                        var cpu: [Double] = []
+                        for i in 0..<Self.loadAttemptsPerSurface {
+                            guard let owner = await BindingStartupIdentityVault.shared.initialize().identity(for: "verifier-hub-\(i)-\(UUID().uuidString)", makeNewIfNotFound: true) else { continue }
+                            let cpuBefore = Self.processCPUMilliseconds()
+                            let start = clock.now
+                            _ = await BindingConnectedPersonalChatHubCell(owner: owner)
+                            let elapsed = clock.now - start
+                            cpu.append(Self.processCPUMilliseconds() - cpuBefore)
+                            construct.append(Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15)
+                        }
+                        print("Known slow Co-Pilot, hub construction alone (new identity, no resolver): ms \(construct.map { Int($0) }), process CPU ms \(cpu.map { Int($0) })")
+                    }
                     // Name what the known-slow time is spent on, every run, so the
                     // debt can be paid instead of just watched.
                     print(String(
