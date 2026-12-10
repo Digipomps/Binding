@@ -316,6 +316,25 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         "Butler Chat": 400.0
     ]
 
+    /// Loads per surface; the median is what is judged against the budget.
+    static let loadAttemptsPerSurface = 5
+
+    static func slowestReferences(_ report: CellConfigurationVerifier.ContractReport) -> String {
+        report.referenceResolutions
+            .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
+            .prefix(4)
+            .map { String(format: "%@ %.0f ms", $0.endpoint, $0.durationMilliseconds) }
+            .joined(separator: ", ")
+    }
+
+    static func slowestProbes(_ report: CellConfigurationVerifier.ContractReport) -> String {
+        report.rootProbeResolutions
+            .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
+            .prefix(4)
+            .map { String(format: "%@.%@ %.0f ms", $0.probe.label, $0.probe.rootKeypath, $0.durationMilliseconds) }
+            .joined(separator: ", ")
+    }
+
     /// Every local surface, three ways: it loads inside the budget on a warm
     /// runtime, its description passes the audit, and the butler finds it by
     /// that description alone. The table is printed on every run so the slow
@@ -338,12 +357,33 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         let clock = ContinuousClock()
         for entry in offered {
             _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
-            let start = clock.now
             do {
-                let report = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
-                let elapsed = clock.now - start
-                let ms = Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15
+                // One load says as much about the Mac's other work as about the
+                // surface. Load it several times and judge the median: a single
+                // slow load under a busy machine no longer fails the test, but a
+                // surface that is slow most of the time still does. The budget
+                // and the ceilings are unchanged (HD-0639).
+                var attempts: [(ms: Double, report: CellConfigurationVerifier.ContractReport)] = []
+                for _ in 0..<Self.loadAttemptsPerSurface {
+                    let start = clock.now
+                    let attemptReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
+                    let elapsed = clock.now - start
+                    attempts.append((Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15, attemptReport))
+                }
+                attempts.sort { $0.ms < $1.ms }
+                let median = attempts[attempts.count / 2]
+                let ms = median.ms
+                let report = median.report
                 timings.append((entry.name, ms))
+                if Self.knownSlowSurfaces[entry.name] != nil {
+                    // Name what the known-slow time is spent on, every run, so the
+                    // debt can be paid instead of just watched.
+                    print(String(
+                        format: "Known slow %@: median %.0f ms of %d (min %.0f, max %.0f); load %.0f ms, verifier total %.0f ms; references: %@; probes: %@",
+                        entry.name, ms, attempts.count, attempts.first!.ms, attempts.last!.ms, report.loadMilliseconds, report.totalMilliseconds,
+                        Self.slowestReferences(report), Self.slowestProbes(report)
+                    ))
+                }
                 if let ceiling = Self.knownSlowSurfaces[entry.name] {
                     // Known debt: still measured, still printed, and still
                     // failing if it gets worse than the ceiling it was
@@ -358,16 +398,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                     }
                 } else if ms > Self.localSurfaceLoadBudgetMilliseconds {
                     // Name the phase, not just the total: references, probes, load.
-                    let references = report.referenceResolutions
-                        .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
-                        .prefix(4)
-                        .map { String(format: "%@ %.0f ms", $0.endpoint, $0.durationMilliseconds) }
-                        .joined(separator: ", ")
-                    let probes = report.rootProbeResolutions
-                        .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
-                        .prefix(4)
-                        .map { String(format: "%@.%@ %.0f ms", $0.probe.label, $0.probe.rootKeypath, $0.durationMilliseconds) }
-                        .joined(separator: ", ")
+                    let references = Self.slowestReferences(report)
+                    let probes = Self.slowestProbes(report)
                     slow.append(String(
                         format: "%@: %.0f ms (load %.0f ms, verifier total %.0f ms; references: %@; probes: %@)",
                         entry.name, ms, report.loadMilliseconds, report.totalMilliseconds, references, probes
@@ -383,7 +415,7 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         let table = timings.sorted { $0.ms > $1.ms }
             .map { String(format: "  %6.1f ms  %@%@", $0.ms, $0.name, Self.knownSlowSurfaces[$0.name] != nil ? "  [known slow]" : "") }
             .joined(separator: "\n")
-        print("Local surface load times (warm, startup identity):\n\(table)")
+        print("Local surface load times (warm, startup identity, median of \(Self.loadAttemptsPerSurface)):\n\(table)")
         if !knownSlow.isEmpty {
             print("Known slow, tracked as debt (work-binding-copilot-surface-load-budget):\n  " + knownSlow.joined(separator: "\n  "))
         }
