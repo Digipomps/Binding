@@ -84,7 +84,7 @@ actor BindingLocalCellRegistration {
             // Named identity-unique resolves survive process-local bootstrap
             // state. Rebind their owner descriptors before deciding whether
             // existing instances are usable under a replacement vault.
-            await resolver.refreshNamedResolveOwnersFromCurrentVault()
+            await resolver.refreshNamedResolveOwnersFromCurrentVaultIfNeeded()
         }
 
         if isLocallyRegistered {
