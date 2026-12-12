@@ -4328,16 +4328,6 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func rebuildLegacyPortholeViewModel(reason: String) {
-        legacyPortholeViewModel = PortholeViewModel()
-        if let activeConfiguration { legacyPortholeViewModel.configureLocalization(for: activeConfiguration) }
-        diagnosticsStore.record(
-            domain: "binding.porthole",
-            message: "Kobler opp legacy Porthole-binder på nytt etter \(reason)."
-        )
-    }
-
-    @MainActor
     private func presentImmediatePreviewIfNeeded(for configuration: CellConfiguration) {
         guard shouldLoadWithoutAuthenticatedRuntimeBootstrap(configuration) else { return }
         activeConfiguration = configuration
@@ -5416,7 +5406,7 @@ struct ContentView: View {
                     domain: "binding.automation",
                     message: "Automation utførte \(actionKeypath) på \(endpoint)."
                 )
-                refreshLegacyPortholeBindings(reason: "conference automation \(actionKeypath)")
+                refreshLegacyPortholeBindings()
             }
             return true
         } catch {
@@ -5496,7 +5486,7 @@ struct ContentView: View {
                     domain: "binding.automation",
                     message: "Automation utførte \(actionKeypath) på \(endpoint)."
                 )
-                refreshLegacyPortholeBindings(reason: "conference automation \(actionKeypath)")
+                refreshLegacyPortholeBindings()
             }
             return true
         } catch {
@@ -6156,10 +6146,6 @@ struct ContentView: View {
         let intendedSkeleton = configuration.skeleton ?? viewModel.currentSkeleton
         let rootProbes = SkeletonBindingProbeSupport.rootProbes(for: configuration)
 
-        await MainActor.run {
-            legacyPortholeViewModel.rememberRequesterIdentity(loadRequester)
-            legacyPortholeViewModel.configureLocalization(for: configuration)
-        }
         viewModel.cellReferences = configuration.cellReferences ?? []
         viewModel.currentSkeleton = loadingPlaceholderSkeleton(for: configuration)
 
@@ -6209,10 +6195,15 @@ struct ContentView: View {
             return false
         }
 
-        guard !Task.isCancelled else { return false }
+        guard !Task.isCancelled, activeLoadingRequestID == requestID else { return false }
+        // Publish a fresh binding for this load only. A default model would reopen
+        // the ambient vault after the library had switched to the owner identity.
+        legacyPortholeViewModel = PortholeViewModel(
+            loadedPorthole: porthole, requester: loadRequester, configuration: configuration
+        )
         viewModel.currentSkeleton = intendedSkeleton
         guard !rootProbes.isEmpty else {
-            refreshLegacyPortholeBindings(reason: "absorbed \(configuration.name)")
+            refreshLegacyPortholeBindings()
             return true
         }
 
@@ -6264,7 +6255,7 @@ struct ContentView: View {
                     message: "Readable roots became available for \(configuration.name) after \(attempts) attempts."
                 )
             }
-            refreshLegacyPortholeBindings(reason: "readable roots ready for \(configuration.name)")
+            refreshLegacyPortholeBindings()
             return true
         case .failed(let failures):
             if allowConferencePreviewFallback,
@@ -6311,8 +6302,9 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func refreshLegacyPortholeBindings(reason: String) {
-        rebuildLegacyPortholeViewModel(reason: reason)
+    private func refreshLegacyPortholeBindings() {
+        // Refresh the bound model. Rebuilding here lost the requester and started
+        // another resolver, menu and event subscription for each refresh.
         legacyPortholeViewModel.markLocalMutation()
     }
 

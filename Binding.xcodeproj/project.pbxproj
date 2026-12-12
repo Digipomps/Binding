@@ -811,7 +811,7 @@
 			repositoryURL = "https://github.com/Digipomps/CellProtocol.git";
 			requirement = {
 				kind = revision;
-				revision = 1fb3a2d75b2fddcc43444dc6f9d8d18a48b45e6d;
+				revision = cb43204ecbcc563e75496e7e53b04a4bfcb73a37;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
