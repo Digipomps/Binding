@@ -10915,11 +10915,12 @@ enum CellConfigurationVerifier {
         for configuration: CellConfiguration,
         buttonsToExecute: Set<String> = [],
         rootProbes: [SkeletonBindingProbeSupport.RootProbe]? = nil,
-        identityMode: VerifierIdentityMode? = nil
+        identityMode: VerifierIdentityMode? = nil,
+        identityContext: String? = nil
     ) async throws -> ContractReport {
         let clock = ContinuousClock()
         let overallStart = clock.now
-        let context = try await makeRuntimeContext(for: configuration, identityMode: identityMode)
+        let context = try await makeRuntimeContext(for: configuration, identityMode: identityMode, identityContext: identityContext)
         let directBindingCandidates = directReadableBindings(for: context.configuration)
         let probes = rootProbes ?? SkeletonBindingProbeSupport.rootProbes(for: context.configuration)
 
@@ -11741,7 +11742,8 @@ enum CellConfigurationVerifier {
 
     static func makeRuntimeContext(
         for configuration: CellConfiguration,
-        identityMode explicitIdentityMode: VerifierIdentityMode? = nil
+        identityMode explicitIdentityMode: VerifierIdentityMode? = nil,
+        identityContext explicitIdentityContext: String? = nil
     ) async throws -> RuntimeContext {
         let identityMode = explicitIdentityMode ?? verifierIdentityMode()
         let identityVault: any IdentityVaultProtocol
@@ -11772,7 +11774,9 @@ enum CellConfigurationVerifier {
 
         await ConferenceVerifierFixtureSupport.ensureRegistered(on: resolver)
 
-        let identityContext = "verifier-\(UUID().uuidString)"
+        // A fresh identity per report unless the caller names one: identity-unique
+        // cells are then created anew each time (HD-0639 measures both).
+        let identityContext = explicitIdentityContext ?? "verifier-\(UUID().uuidString)"
         guard let owner = await identityVault.identity(for: identityContext, makeNewIfNotFound: true) else {
             throw NSError(domain: "CellConfigurationVerifier", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not create verifier identity"])
         }
