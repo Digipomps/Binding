@@ -364,7 +364,13 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         var broken: [String] = []
         let clock = ContinuousClock()
         for entry in offered {
-            _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
+            // Measure the surface as its owner opens it: one identity that has
+            // already opened it once and so already has its identity-unique cells.
+            // With a new identity per load the test measured building those cells
+            // (the chat hub alone takes about 400 ms of CPU, once per identity),
+            // not opening the surface (HD-0639, measured 2026-12-13).
+            let owner = "verifier-timing-\(entry.name)"
+            _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: owner)
             do {
                 // One load says as much about the Mac's other work as about the
                 // surface. Load it several times and judge the median: a single
@@ -374,7 +380,7 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 var attempts: [(ms: Double, report: CellConfigurationVerifier.ContractReport)] = []
                 for _ in 0..<Self.loadAttemptsPerSurface {
                     let start = clock.now
-                    let attemptReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
+                    let attemptReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: owner)
                     let elapsed = clock.now - start
                     attempts.append((Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15, attemptReport))
                 }
@@ -384,24 +390,20 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 let report = median.report
                 timings.append((entry.name, ms))
                 if Self.knownSlowSurfaces[entry.name] != nil {
-                    // HD-0639 diagnosis: each report above uses a new identity, so
-                    // identity-unique cells are built anew every time. Measure the
-                    // same surface for one identity that already has its cells,
-                    // and the bare construction of the chat hub. Printed only.
-                    let stable = "verifier-timing-\(entry.name)"
-                    _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: stable)
-                    var warm: [Double] = []
-                    var warmReport: CellConfigurationVerifier.ContractReport?
+                    // The first open for a new identity builds its identity-unique
+                    // cells. Printed, not judged: that cost is paid once per identity.
+                    var cold: [Double] = []
+                    var coldReport: CellConfigurationVerifier.ContractReport?
                     for _ in 0..<Self.loadAttemptsPerSurface {
                         let start = clock.now
-                        warmReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: stable)
+                        coldReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
                         let elapsed = clock.now - start
-                        warm.append(Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15)
+                        cold.append(Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15)
                     }
-                    warm.sort()
+                    cold.sort()
                     print(String(
-                        format: "Known slow %@, same identity: median %.0f ms of %d (min %.0f, max %.0f); references: %@",
-                        entry.name, warm[warm.count / 2], warm.count, warm.first!, warm.last!, warmReport.map(Self.slowestReferences) ?? "-"
+                        format: "Known slow %@, first open for a new identity: median %.0f ms of %d (min %.0f, max %.0f); references: %@",
+                        entry.name, cold[cold.count / 2], cold.count, cold.first!, cold.last!, coldReport.map(Self.slowestReferences) ?? "-"
                     ))
                     if entry.name == "Co-Pilot" {
                         var construct: [Double] = []
@@ -456,7 +458,7 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         let table = timings.sorted { $0.ms > $1.ms }
             .map { String(format: "  %6.1f ms  %@%@", $0.ms, $0.name, Self.knownSlowSurfaces[$0.name] != nil ? "  [known slow]" : "") }
             .joined(separator: "\n")
-        print("Local surface load times (warm, startup identity, median of \(Self.loadAttemptsPerSurface)):\n\(table)")
+        print("Local surface load times (warm, same startup identity, median of \(Self.loadAttemptsPerSurface)):\n\(table)")
         if !knownSlow.isEmpty {
             print("Known slow, tracked as debt (work-binding-copilot-surface-load-budget):\n  " + knownSlow.joined(separator: "\n  "))
         }
