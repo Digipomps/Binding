@@ -97,7 +97,10 @@ final class BindingEntityScaffoldExtensionCell: GeneralCell {
                 guard let self else { return .string("failure") }
                 guard await self.validateAccess("r---", at: key, for: requester) else { return .string("denied") }
                 if Self.toolLinkReadKeys.contains(key) {
-                    await self.toolLinks.refreshForRead(ownerKey: ToolLinkSigner.publicKey(of: self.toolLinkIdentity(requester)))
+                    await self.toolLinks.refreshForRead(
+                        ownerKey: ToolLinkSigner.publicKey(of: self.toolLinkIdentity(requester)),
+                        ownerUUID: self.toolLinkIdentity(requester).uuid
+                    )
                 }
                 return self.readValue(for: key)
             }
@@ -202,7 +205,10 @@ final class BindingEntityScaffoldExtensionCell: GeneralCell {
         case "extension.clearPending":
             return .object(clearPending())
         case "extension.toolLinks.refresh":
-            return .object(await toolLinks.refresh(ownerKey: ToolLinkSigner.publicKey(of: toolLinkIdentity(requester))))
+            return .object(await toolLinks.refresh(
+                ownerKey: ToolLinkSigner.publicKey(of: toolLinkIdentity(requester)),
+                ownerUUID: toolLinkIdentity(requester).uuid
+            ))
         case "extension.toolLinks.approve", "extension.toolLinks.decline", "extension.toolLinks.revoke":
             return .object(await answerToolLink(key, value: value, requester: requester))
         case "extension.toolLinks.offer":

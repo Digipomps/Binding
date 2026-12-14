@@ -380,6 +380,10 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
     private var ownerKeyAtAgent: String?
     private var scaffoldDomain: String?
     private var knownOwnerKey: String?
+    private var knownOwnerUUID: String?
+    /// Om broen (kontrollbroens paringsartefakt) er paret med identiteten som brukes her.
+    /// Dette er en annen paring enn verktøy-eiernøkkelen over; kortet viste før bare den.
+    private var bridgePairing: AgentPairing = .unknown
     private var summary = "Henter lenker fra agenten …"
     private var agentPairing: AgentPairing = .unknown
     private var agentProblem: String?
@@ -474,6 +478,14 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
         if let agentProblem {
             return [Self.row("problem", ["text": .string(agentProblem)])]
         }
+        if bridgePairing == .elsewhere {
+            var rows = [Self.pairingRow(
+                title: "Broen til HAVEN Agent er paret med en annen identitet",
+                body: "Kontrollbroen på denne maskinen ble paret med en annen HAVEN-identitet enn den du bruker her. Flatene når ikke agenten før broen er paret med denne HAVEN-en. Åpne et paringsvindu i agenten først."
+            )]
+            if let note = notes[.pairing] { rows.append(Self.noteRow(note)) }
+            return rows
+        }
         if agentPairing == .elsewhere || ownerKeyAtAgent == nil {
             var rows = [agentPairing == .elsewhere
                 ? Self.pairingRow(
@@ -548,6 +560,32 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
         row(note.ok ? "success" : "failure", ["text": .string(note.text)])
     }
 
+    /// Operatøren kontrollbroen er paret med (`Out/agent-enrollment-pairing.json`), eller nil
+    /// når filen ikke finnes eller ikke kan leses (sandkassen). Nil endrer ikke kortet.
+    nonisolated static func bridgeOperatorUUID(
+        pairingArtifact: URL = bridgePairingArtifactURL()
+    ) -> String? {
+        guard let data = try? Data(contentsOf: pairingArtifact),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let approval = object["operatorApproval"] as? [String: Any],
+              let payload = approval["payload"] as? [String: Any],
+              let uuid = payload["operatorIdentityUUID"] as? String,
+              uuid.isEmpty == false else {
+            return nil
+        }
+        return uuid
+    }
+
+    nonisolated static func bridgePairingArtifactURL() -> URL {
+        var home = NSHomeDirectory()
+        if let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir,
+           let resolved = String(validatingUTF8: directory), resolved.isEmpty == false {
+            home = resolved
+        }
+        return URL(fileURLWithPath: home, isDirectory: true)
+            .appendingPathComponent("Library/Application Support/HAVENAgent/Out/agent-enrollment-pairing.json")
+    }
+
     private static func pairingRow(title: String, body: String) -> Object {
         row("pairing", [
             "title": .string(title),
@@ -558,9 +596,10 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
 
     /// Nytt bilde når skjelettet leser tilstanden, høyst hvert femte sekund. Lesinger som
     /// kommer samtidig venter på den samme hentingen.
-    func refreshForRead(ownerKey: String?) async {
+    func refreshForRead(ownerKey: String?, ownerUUID: String? = nil) async {
         let task: Task<Void, Never>? = locked {
             if let ownerKey { knownOwnerKey = ownerKey }
+            if let ownerUUID { knownOwnerUUID = ownerUUID }
             if let inflight { return inflight }
             if let lastRefresh, Date().timeIntervalSince(lastRefresh) < 5 { return nil }
             let task = Task.detached { [self] in
@@ -574,10 +613,19 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
     }
 
     @discardableResult
-    func refresh(ownerKey: String? = nil, timeout: TimeInterval = 10) async -> Object {
-        let hereKey: String? = locked {
+    func refresh(ownerKey: String? = nil, ownerUUID: String? = nil, timeout: TimeInterval = 10) async -> Object {
+        let (hereKey, hereUUID): (String?, String?) = locked {
             if let ownerKey { knownOwnerKey = ownerKey }
-            return knownOwnerKey
+            if let ownerUUID { knownOwnerUUID = ownerUUID }
+            return (knownOwnerKey, knownOwnerUUID)
+        }
+        let bridgeOperator = Self.bridgeOperatorUUID()
+        locked {
+            if let hereUUID, let bridgeOperator {
+                bridgePairing = hereUUID.caseInsensitiveCompare(bridgeOperator) == .orderedSame ? .here : .elsewhere
+            } else {
+                bridgePairing = .unknown
+            }
         }
         defer { locked { lastRefresh = Date() } }
         do {

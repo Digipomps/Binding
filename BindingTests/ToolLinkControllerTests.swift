@@ -153,6 +153,20 @@ private func kinds(_ state: Object, _ key: String) -> [String] {
 }
 
 @Suite struct ToolLinkControllerTests {
+    /// Broens paringsartefakt leses for seg: kortet skal kunne si at broen er paret med en
+    /// annen identitet, selv når verktøy-eiernøkkelen stemmer (Kjetil 14.12).
+    @Test func bridgeOperatorIsReadFromThePairingArtifact() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bro-paring-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let artifact: [String: Any] = ["operatorApproval": ["payload": ["operatorIdentityUUID": "2705D1FB-9B52-4C0D-B4C1-A41008833E11"]]]
+        try JSONSerialization.data(withJSONObject: artifact).write(to: url)
+        #expect(BindingToolLinkController.bridgeOperatorUUID(pairingArtifact: url) == "2705D1FB-9B52-4C0D-B4C1-A41008833E11")
+        #expect(BindingToolLinkController.bridgeOperatorUUID(
+            pairingArtifact: url.appendingPathExtension("mangler")
+        ) == nil)
+    }
+
     /// «Svar i HAVEN» i HAVEN Agent åpner «Ber om tilgang» med forespørselen markert.
     /// Markeringen endrer bare visningen: svarknappene er de samme, og ingenting signeres.
     @Test func accessRequestOpenedFromTheAgentIsMarked() async throws {
