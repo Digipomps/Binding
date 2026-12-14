@@ -19,6 +19,9 @@ extension EnvironmentValues {
 struct BindingSkeletonView: View {
     let element: SkeletonElement
     let userInfoValue: ValueType?
+    /// Edit mode renders the whole skeleton in place: lifting presentations or dropping
+    /// hidden nodes would shift the structural paths the editor selects by (HD-0688).
+    let extractsPresentations: Bool
 
     @EnvironmentObject private var viewModel: PortholeViewModel
     @Environment(\.bindingRuntimeSurfaceTargetSceneID) private var runtimeSurfaceTargetSceneID
@@ -27,17 +30,20 @@ struct BindingSkeletonView: View {
     /// an unknown width and its layout variants fall back to their default.
     @State private var hostSize: CGSize?
 
-    init(element: SkeletonElement, userInfoValue: ValueType? = nil) {
+    init(element: SkeletonElement, userInfoValue: ValueType? = nil, extractsPresentations: Bool = true) {
         self.element = element
         self.userInfoValue = userInfoValue
+        self.extractsPresentations = extractsPresentations
     }
 
     var body: some View {
-        let extraction = BindingSkeletonPresentationSupport.extract(
-            from: element,
-            userInfoValue: userInfoValue,
-            targetSceneID: runtimeSurfaceTargetSceneID
-        )
+        let extraction = extractsPresentations
+            ? BindingSkeletonPresentationSupport.extract(
+                from: element,
+                userInfoValue: userInfoValue,
+                targetSceneID: runtimeSurfaceTargetSceneID
+            )
+            : BindingSkeletonPresentationExtraction(baseElement: element, nodes: [])
 
         ZStack {
             if let baseElement = extraction.baseElement {
