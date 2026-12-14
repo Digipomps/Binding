@@ -4799,12 +4799,37 @@ struct BindingTests {
             #expect(configuration.cellReferences?.contains(where: {
                 $0.label == "chatHub" && $0.endpoint == "cell:///PersonalChatHub"
             }) == true)
-        } else {
+        } else if BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled {
             #expect(configuration.name == "Conference Demo Launcher")
             #expect(configuration.cellReferences?.contains(where: {
                 $0.label == "conferenceDemoLauncher" && $0.endpoint == "cell:///ConferenceDemoLauncher"
             }) == true)
+        } else {
+            // Kjetil 14.12: Butleren er standard også uten gate.
+            #expect(configuration.cellReferences?.contains(where: {
+                $0.label == "chatHub" && $0.endpoint == "cell:///PersonalChatHub"
+            }) == true)
+            #expect(configuration.name != "Conference Demo Launcher")
         }
+    }
+
+    @Test func storedConferenceLauncherIsNotAChoiceWhenDemoMenusAreOff() {
+        guard !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
+              !BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled else { return }
+        let effective = ContentView.effectiveDemoStartConfiguration(
+            storedConfiguration: ContentView.conferenceDemoLauncherMenuSeedConfiguration()
+        )
+        #expect(effective.name == ContentView.defaultDemoStartConfiguration().name)
+        #expect(effective.name != "Conference Demo Launcher")
+    }
+
+    @Test func extendEntityBelongsToThePersonalShell() {
+        #expect(BindingPersonalCopilotDestination.isDestinationConfiguration(
+            BindingPersonalCopilotDestination.extendEntity.configuration
+        ))
+        #expect(!BindingPersonalCopilotDestination.isDestinationConfiguration(
+            ContentView.conferenceDemoLauncherMenuSeedConfiguration()
+        ))
     }
 
     @Test func localConferenceDemoLauncherLoadsThroughStartupPorthole() async throws {
