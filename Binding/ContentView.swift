@@ -435,6 +435,18 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Navnene på flatene sidepanelet viser. Brukes uten gate for å avgjøre
+    /// om den aktive flaten hører til det personlige skallet.
+    static let destinationConfigurationNames: Set<String> = Set(
+        allCases.map { $0.configuration.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    )
+
+    static func isDestinationConfiguration(_ configuration: CellConfiguration) -> Bool {
+        destinationConfigurationNames.contains(
+            configuration.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        )
+    }
+
     static func matching(configurationName: String?) -> BindingPersonalCopilotDestination? {
         guard let configurationName else { return nil }
         let normalized = configurationName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1149,12 +1161,18 @@ struct ContentView: View {
     }
 
     private var usesPersonalCopilotShell: Bool {
-        guard BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
-              editorMode == .view else {
-            return false
+        guard editorMode == .view else { return false }
+        if BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled {
+            guard let activeConfiguration else { return true }
+            return BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(activeConfiguration)
         }
+        // Uten gate (Debug) er Butleren også standard, med hele sidepanelet
+        // («Utvid entiteten» med paringskortet). Konferansedemoen bare når den
+        // er slått på eksplisitt. Kjetil 14.12: «Default skal være Butleren
+        // eller hva man har konfigurert i Porthole.»
+        guard !BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled else { return false }
         guard let activeConfiguration else { return true }
-        return BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(activeConfiguration)
+        return BindingPersonalCopilotDestination.isDestinationConfiguration(activeConfiguration)
     }
 
     private var showsPersonalCopilotInspector: Bool {
@@ -4349,6 +4367,14 @@ struct ContentView: View {
             storedConfiguration,
             defaultConfiguration: defaultConfiguration
         ) {
+            return defaultConfiguration
+        }
+
+        // En lagret konferanselauncher er den gamle standarden, ikke et valg,
+        // når konferansemenyene er av.
+        if !BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled,
+           storedConfiguration.name == conferenceDemoLauncherMenuSeedConfiguration().name,
+           defaultConfiguration.name != storedConfiguration.name {
             return defaultConfiguration
         }
 
@@ -8286,7 +8312,10 @@ struct ContentView: View {
         if BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled {
             return ConfigurationCatalogCell.arendalsukaCopilotMenuConfiguration()
         }
-        return conferenceDemoLauncherMenuSeedConfiguration()
+        if BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled {
+            return conferenceDemoLauncherMenuSeedConfiguration()
+        }
+        return BindingPersonalCopilotDestination.inviteChat.configuration
     }
 
     static func conferenceIdentityLinkMenuSeedConfiguration() -> CellConfiguration {

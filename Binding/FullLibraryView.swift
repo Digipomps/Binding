@@ -532,12 +532,16 @@ struct FullLibraryView: View {
                             .padding(12)
                     }
                 }
+#if os(iOS)
+                // Bare iOS: på macOS fanget denne også klikket i søkefeltet og
+                // tok fokuset i samme øyeblikk (Kjetil 14.12: «funker ikke å skrive»).
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     TapGesture().onEnded {
                         dismissKeyboard()
                     }
                 )
+#endif
             }
             .navigationTitle("Bibliotek")
             .toolbar {

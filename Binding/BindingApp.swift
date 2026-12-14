@@ -27,6 +27,9 @@ struct BindingApp: App {
                 IdentityLinkUIFixtureView()
             } else {
                 RootView().modifier(BindingPersonalButlerLifecycleModifier())
+                    // Også i Debug: uten denne åpner hver haven://-lenke et nytt
+                    // vindu (Kjetil fikk to vinduer 14.12 med Debug-bygget).
+                    .modifier(BindingExternalEventsInExistingWindow())
             }
             #else
             RootView().modifier(BindingPersonalButlerLifecycleModifier())
