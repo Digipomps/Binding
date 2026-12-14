@@ -1214,7 +1214,14 @@ struct ContentView: View {
                     loadErrorMessage = "Kunne ikke sette inn \(item.title.lowercased()) på valgt punkt."
                 }
                 return inserted
-            }
+            },
+            editorState: editorState,
+            onShowSelectionProperties: usesCompactEditorChrome ? {
+                compactInspectorExpanded = true
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    compactEditorDrawerVisible = true
+                }
+            } : nil
         )
 #if canImport(AppKit)
         .background(
@@ -8753,6 +8760,9 @@ private struct PortholeCanvas: View {
     var onSelectPath: (SkeletonNodePath) -> Void
     var onCancelComponentPlacement: () -> Void
     var onApplyComponentDrop: (ComponentPaletteItem, DropPlacement) -> Bool
+    /// HD-0688: drives the toolbar beside the selected element (web parity).
+    var editorState: EditorState? = nil
+    var onShowSelectionProperties: (() -> Void)? = nil
     @EnvironmentObject private var viewModel: PortholeBindingViewModel
     @Environment(\.scenePhase) private var meetingScenePhase
 
@@ -8769,6 +8779,18 @@ private struct PortholeCanvas: View {
                 positionedCanvasContent(in: proxy)
                     .overlayPreferenceValue(EditorSkeletonNodeBoundsPreferenceKey.self) { anchors in
                         GeometryReader { overlayProxy in
+                            if isEditing, activeComponent == nil, let editorState,
+                               let selectedNodePath, let anchor = anchors[selectedNodePath.description] {
+                                EditorSelectionToolbar(editorState: editorState, onShowProperties: onShowSelectionProperties)
+                                    .fixedSize()
+                                    .position(
+                                        EditorSelectionToolbar.position(
+                                            for: overlayProxy[anchor],
+                                            toolbarSize: CGSize(width: onShowSelectionProperties == nil ? 250 : 280, height: EditorSelectionToolbar.estimatedHeight),
+                                            in: overlayProxy.size
+                                        )
+                                    )
+                            }
                             if let activeComponent {
                                 if isPlacementArmed || highlightedDropTargets.isEmpty {
                                     HStack(spacing: 10) {

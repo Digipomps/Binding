@@ -203,6 +203,74 @@ final class EditorState: ObservableObject {
         selectedNodePath = parentPath
     }
 
+    // MARK: - Toolbar around the selected element (same actions as web, HD-0688)
+
+    /// What the toolbar may do for the current selection; root and the List row template
+    /// itself cannot move, duplicate or be deleted, as on web.
+    struct SelectionToolbarCapabilities: Equatable {
+        var canSelectParent = false
+        var canMoveUp = false
+        var canMoveDown = false
+        var canDuplicate = false
+        var canWrap = false
+        var canDelete = false
+    }
+
+    var selectionToolbarCapabilities: SelectionToolbarCapabilities {
+        guard let workingCopy, let path = selectedNodePath,
+              SkeletonTreeQueries.element(in: workingCopy, at: path) != nil else {
+            return SelectionToolbarCapabilities()
+        }
+        guard let parentPath = path.parent, let index = path.indices.last,
+              let parent = SkeletonTreeQueries.element(in: workingCopy, at: parentPath) else {
+            return SelectionToolbarCapabilities()
+        }
+        let siblingsMovable = SkeletonTreeQueries.canContainChildren(parent)
+        let count = SkeletonTreeQueries.childCount(in: parent)
+        return SelectionToolbarCapabilities(
+            canSelectParent: true,
+            canMoveUp: siblingsMovable && index > 0,
+            canMoveDown: siblingsMovable && index + 1 < count,
+            canDuplicate: siblingsMovable,
+            canWrap: siblingsMovable,
+            canDelete: siblingsMovable
+        )
+    }
+
+    func selectParentOfSelection() {
+        guard let parent = selectedNodePath?.parent else { return }
+        selectedNodePath = parent
+    }
+
+    func moveSelection(by delta: Int) {
+        guard let workingCopy, let path = selectedNodePath,
+              delta < 0 ? selectionToolbarCapabilities.canMoveUp : selectionToolbarCapabilities.canMoveDown,
+              let moved = SkeletonTreeMutations.moveBy(delta, in: workingCopy, at: path) else { return }
+        replaceWorkingCopy(with: moved.root)
+        selectedNodePath = moved.path
+    }
+
+    func duplicateSelection() {
+        guard let workingCopy, let path = selectedNodePath,
+              selectionToolbarCapabilities.canDuplicate,
+              let duplicated = SkeletonTreeMutations.duplicate(in: workingCopy, at: path) else { return }
+        replaceWorkingCopy(with: duplicated.root)
+        selectedNodePath = duplicated.path
+    }
+
+    func wrapSelectionInVStack() {
+        guard let workingCopy, let path = selectedNodePath,
+              selectionToolbarCapabilities.canWrap,
+              let wrapped = SkeletonTreeMutations.wrapInVStack(in: workingCopy, at: path) else { return }
+        replaceWorkingCopy(with: wrapped)
+        selectedNodePath = path
+    }
+
+    func deleteSelection() {
+        guard let path = selectedNodePath, selectionToolbarCapabilities.canDelete else { return }
+        deleteNode(at: path)
+    }
+
     func discardChanges() {
         guard let viewerDocument else { return }
         workingDocument = viewerDocument

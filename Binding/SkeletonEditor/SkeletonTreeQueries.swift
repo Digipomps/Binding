@@ -91,6 +91,9 @@ enum SkeletonTreeQueries {
         displayName(for: element).lowercased()
     }
 
+    /// Index of a List's row template among its children (same as web).
+    static let listTemplateIndex = 0
+
     static func canContainChildren(_ element: SkeletonElement) -> Bool {
         switch element {
         case .HStack, .VStack, .ScrollView, .Section, .ZStack, .Grid, .Tabs:
@@ -145,6 +148,10 @@ enum SkeletonTreeQueries {
             return grid.elements
         case .Tabs(let tabs):
             return tabs.panels.flatMap(\.content)
+        case .List(let list):
+            // HD-0688: the row template is child 0, so elements inside list rows can be
+            // selected and edited, with the same path as the web editor (`<list>.0.N`).
+            return list.flowElementSkeleton.map { [.VStack($0)] } ?? []
         case .Visualization:
             return []
         default:

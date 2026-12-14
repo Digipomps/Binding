@@ -73,6 +73,60 @@ enum SkeletonTreeMutations {
         }
     }
 
+    // MARK: - Toolbar operations (same as web `editor.node.*`, HD-0688)
+
+    /// Moves the node `delta` places among its siblings (web `editor.node.moveBy`).
+    /// Returns nil when the node is root or the move would leave the parent.
+    static func moveBy(
+        _ delta: Int,
+        in root: SkeletonElement,
+        at path: SkeletonNodePath
+    ) -> (root: SkeletonElement, path: SkeletonNodePath)? {
+        guard delta != 0,
+              let parentPath = path.parent,
+              let index = path.indices.last,
+              let parent = SkeletonTreeQueries.element(in: root, at: parentPath),
+              SkeletonTreeQueries.canContainChildren(parent),
+              let node = SkeletonTreeQueries.element(in: root, at: path) else {
+            return nil
+        }
+        let target = index + delta
+        guard target >= 0, target < SkeletonTreeQueries.childCount(in: parent),
+              let removed = delete(in: root, at: path),
+              let moved = insert(node, in: removed, parentPath: parentPath, at: target) else {
+            return nil
+        }
+        return (moved, parentPath.appending(target))
+    }
+
+    /// Inserts a copy right after the node (web `editor.node.duplicate`).
+    static func duplicate(
+        in root: SkeletonElement,
+        at path: SkeletonNodePath
+    ) -> (root: SkeletonElement, path: SkeletonNodePath)? {
+        guard let parentPath = path.parent,
+              let index = path.indices.last,
+              let parent = SkeletonTreeQueries.element(in: root, at: parentPath),
+              SkeletonTreeQueries.canContainChildren(parent),
+              let node = SkeletonTreeQueries.element(in: root, at: path),
+              let updated = insertAfter(node, in: root, siblingPath: path) else {
+            return nil
+        }
+        return (updated, parentPath.appending(index + 1))
+    }
+
+    /// Wraps the node in a new VStack at the same place (web `editor.node.wrap`, VStack only).
+    static func wrapInVStack(
+        in root: SkeletonElement,
+        at path: SkeletonNodePath
+    ) -> SkeletonElement? {
+        guard path.parent != nil,
+              let node = SkeletonTreeQueries.element(in: root, at: path) else {
+            return nil
+        }
+        return replace(.VStack(SkeletonVStack(elements: [node])), in: root, at: path)
+    }
+
     // MARK: - Recursive operations
 
     private static func updateElement(
@@ -329,6 +383,10 @@ enum SkeletonTreeMutations {
         case .Tabs(let tabs):
             guard let position = tabPanelPosition(forFlattenedChildIndex: index, in: tabs.panels) else { return nil }
             return tabs.panels[position.panelIndex].content[position.childIndex]
+        case .List(let list):
+            // Child 0 of a List is its row template, as on web (HD-0688).
+            guard index == SkeletonTreeQueries.listTemplateIndex, let template = list.flowElementSkeleton else { return nil }
+            return .VStack(template)
         default:
             return nil
         }
@@ -370,6 +428,13 @@ enum SkeletonTreeMutations {
             guard let position = tabPanelPosition(forFlattenedChildIndex: index, in: tabs.panels) else { return nil }
             tabs.panels[position.panelIndex].content[position.childIndex] = replacement
             return .Tabs(tabs)
+        case .List(var list):
+            // The template must stay a VStack; anything else is refused.
+            guard index == SkeletonTreeQueries.listTemplateIndex,
+                  list.flowElementSkeleton != nil,
+                  case .VStack(let template) = replacement else { return nil }
+            list.flowElementSkeleton = template
+            return .List(list)
         default:
             return nil
         }
