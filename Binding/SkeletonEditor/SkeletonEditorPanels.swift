@@ -199,6 +199,10 @@ struct SkeletonModifierInspectorPanel: View {
     @State private var addParameterSelection: SkeletonElementParameterKey?
     @State private var parameterValueDrafts: [SkeletonElementParameterKey: String] = [:]
     @State private var invalidParameterDrafts: Set<SkeletonElementParameterKey> = []
+    @State private var payloadKindDraft: SkeletonPayloadKind = .bool
+    @State private var payloadError: String?
+    @State private var rawNodeDraft: String = ""
+    @State private var rawNodeError: String?
 
     @State private var addSelection: SkeletonModifierKey?
     @State private var valueDrafts: [SkeletonModifierKey: String] = [:]
@@ -338,18 +342,45 @@ struct SkeletonModifierInspectorPanel: View {
                     Divider()
 
                     DisclosureGroup(isExpanded: $rawNodeExpanded) {
-                        ScrollView {
-                            Text(rawSelectedElementJSON)
-                                .font(.caption2.monospaced())
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextEditor(text: Binding(
+                                get: { rawNodeDraft.isEmpty ? rawSelectedElementJSON : rawNodeDraft },
+                                set: { newValue in
+                                    rawNodeDraft = newValue
+                                    rawNodeError = nil
+                                }
+                            ))
+                            .font(.caption2.monospaced())
+                            .frame(minHeight: 140, maxHeight: 240)
+                            .padding(4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.black.opacity(0.04))
+                            )
+                            .accessibilityIdentifier("skeleton-inspector-raw-node")
+
+                            if let rawNodeError {
+                                Text(rawNodeError)
+                                    .font(.caption2)
+                                    .foregroundStyle(.red)
+                            }
+
+                            HStack {
+                                Button("Tilbakestill") {
+                                    rawNodeDraft = ""
+                                    rawNodeError = nil
+                                }
+                                .font(.caption)
+                                .disabled(rawNodeDraft.isEmpty)
+                                Spacer()
+                                Button("Bruk") {
+                                    applyRawNodeDraft()
+                                }
+                                .font(.caption)
+                                .disabled(rawNodeDraft.isEmpty)
+                                .accessibilityIdentifier("skeleton-inspector-raw-node-apply")
+                            }
                         }
-                        .frame(maxHeight: 180)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.black.opacity(0.04))
-                        )
                         .padding(.top, 6)
                     } label: {
                         HStack(spacing: 8) {
@@ -471,6 +502,8 @@ struct SkeletonModifierInspectorPanel: View {
             }
 
             switch key.valueKind {
+            case .payload:
+                payloadEditor(for: key)
             case .bool:
                 Toggle(
                     "Enabled",
@@ -661,6 +694,13 @@ struct SkeletonModifierInspectorPanel: View {
         let draft = (parameterValueDrafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
         switch key.valueKind {
+        case .payload:
+            payloadError = editorState.applySelectedPayloadDraft(parameterValueDrafts[key] ?? "", as: payloadKindDraft)
+            if payloadError == nil {
+                invalidParameterDrafts.remove(key)
+            } else {
+                invalidParameterDrafts.insert(key)
+            }
         case .bool:
             return
         case .double:
@@ -682,6 +722,80 @@ struct SkeletonModifierInspectorPanel: View {
             } else {
                 invalidParameterDrafts.insert(key)
             }
+        }
+    }
+
+    /// Payload editor: the same value types as web (bool, tall, tekst) plus JSON for objects and lists.
+    @ViewBuilder
+    private func payloadEditor(for key: SkeletonElementParameterKey) -> some View {
+        let draft = Binding(
+            get: {
+                if let draft = parameterValueDrafts[key] { return draft }
+                guard let selectedElement else { return "" }
+                return key.textValue(on: selectedElement) ?? ""
+            },
+            set: { (newValue: String) in
+                parameterValueDrafts[key] = newValue
+                invalidParameterDrafts.remove(key)
+                payloadError = nil
+            }
+        )
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Type", selection: $payloadKindDraft) {
+                ForEach(SkeletonPayloadKind.allCases) { kind in
+                    Text(kind.title).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("skeleton-inspector-payload-kind")
+
+            switch payloadKindDraft {
+            case .bool:
+                Picker("Verdi", selection: draft) {
+                    Text("true").tag("true")
+                    Text("false").tag("false")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            case .json:
+                TextEditor(text: draft)
+                    .font(.caption.monospaced())
+                    .frame(minHeight: 80, maxHeight: 160)
+                    .padding(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.black.opacity(0.03))
+                    )
+            case .number, .text:
+                TextField("Verdi", text: draft)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption)
+                    .onSubmit { applyParameterValueDraft(for: key) }
+            }
+
+            HStack {
+                if let payloadError {
+                    Text(payloadError)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
+                Spacer()
+                Button("Set") {
+                    applyParameterValueDraft(for: key)
+                }
+                .font(.caption)
+                .accessibilityIdentifier("skeleton-inspector-payload-set")
+            }
+        }
+    }
+
+    private func applyRawNodeDraft() {
+        if let error = editorState.replaceSelectedNode(withRawJSON: rawNodeDraft) {
+            rawNodeError = error.message
+        } else {
+            rawNodeDraft = ""
+            rawNodeError = nil
         }
     }
 
@@ -748,12 +862,18 @@ struct SkeletonModifierInspectorPanel: View {
         addParameterSelection = addableParameterKeys.first
         var updatedParameterDrafts: [SkeletonElementParameterKey: String] = [:]
         if let selectedElement {
-            for key in activeParameterKeys where key.valueKind == .string || key.valueKind == .double {
+            for key in activeParameterKeys where key.valueKind != .bool {
                 updatedParameterDrafts[key] = key.textValue(on: selectedElement) ?? ""
             }
+            payloadKindDraft = SkeletonPayloadEditing.kind(
+                of: SkeletonElementParameterKey.payload.payloadValue(on: selectedElement)
+            )
         }
         parameterValueDrafts = updatedParameterDrafts
         invalidParameterDrafts.removeAll()
+        payloadError = nil
+        rawNodeDraft = ""
+        rawNodeError = nil
 
         let active = activeKeys
         addSelection = addableKeys.first

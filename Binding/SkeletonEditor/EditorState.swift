@@ -313,6 +313,58 @@ final class EditorState: ObservableObject {
         return SkeletonTreeQueries.modifiers(on: selectedElement)
     }
 
+    // MARK: Inspector actions (the inspector's «Set» and «Bruk» buttons call these; tests drive them the same way)
+
+    /// Writes a Button payload from the inspector's text field and type picker. Returns an error
+    /// message for the inspector to show, or nil when the payload was written (one undo step).
+    @discardableResult
+    func applySelectedPayloadDraft(_ text: String, as kind: SkeletonPayloadKind) -> String? {
+        guard let path = selectedNodePath, let element = selectedElement else {
+            return "Velg et element først."
+        }
+        guard case .Button = element else {
+            return "Bare Button har payload."
+        }
+        switch SkeletonPayloadEditing.parse(text, as: kind) {
+        case .failure(let error):
+            return error.message
+        case .success(let value):
+            updateElement(at: path) { element in
+                SkeletonElementParameterKey.payload.set(payload: value, on: &element)
+            }
+            return nil
+        }
+    }
+
+    /// Raw JSON of the selected node, as the inspector's «Raw Node» editor shows it.
+    var selectedNodeRawJSON: String? {
+        selectedElement.map(SkeletonRawNodeEditing.encode)
+    }
+
+    /// Replaces the selected node with edited raw JSON. Validated before anything changes;
+    /// a valid edit is one undo step. Returns nil on success, otherwise the reason.
+    @discardableResult
+    func replaceSelectedNode(withRawJSON text: String) -> SkeletonRawNodeError? {
+        guard let path = selectedNodePath, let workingCopy else {
+            return .rejectedAtPath
+        }
+        let replacement: SkeletonElement
+        switch SkeletonRawNodeEditing.decode(text) {
+        case .failure(let error):
+            return error
+        case .success(let element):
+            replacement = element
+        }
+        guard let updated = SkeletonTreeMutations.updateElement(in: workingCopy, at: path, mutate: { element in
+            element = replacement
+        }), SkeletonTreeQueries.element(in: updated, at: path) != nil else {
+            return .rejectedAtPath
+        }
+        replaceWorkingCopy(with: updated)
+        selectedNodePath = path
+        return nil
+    }
+
     private func documentSignature(_ document: EditorDocument) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
