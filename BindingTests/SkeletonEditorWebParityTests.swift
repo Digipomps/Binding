@@ -36,6 +36,12 @@ final class SkeletonEditorWebParityTests: XCTestCase {
         ], spacing: 8))
     }
 
+    private func encodedWorkingCopy(_ state: EditorState) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(try XCTUnwrap(state.workingCopy))
+    }
+
     private func path(_ indices: Int...) -> SkeletonNodePath { SkeletonNodePath(indices: indices) }
 
     private func editor(_ skeleton: SkeletonElement) -> EditorState {
@@ -92,6 +98,119 @@ final class SkeletonEditorWebParityTests: XCTestCase {
         let state = editor(card)
         state.selectNode(path(1, 0))
         XCTAssertEqual(state.selectionToolbarCapabilities, .init(canSelectParent: true))
+    }
+
+    // Goal 3 through the inspector: the same steps Kjetil takes in the app (palette Button,
+    // then label, keypath and payload in the inspector), ending in his exact JSON.
+
+    func testKjetilsPairButtonIsBuiltWithTheInspectorIncludingItsPayload() throws {
+        let state = editor(agentCard())
+        state.insertNode(SkeletonInsertElementKind.button.makeElement(), into: path(1, 0, 0, 2), at: 0)
+        state.selectNode(path(1, 0, 0, 2, 0))
+        let selected = try XCTUnwrap(state.selectedElement)
+
+        // The inspector offers payload for a Button, as web does for any scalar field.
+        XCTAssertTrue(SkeletonElementParameterCatalog.supportedKeys(for: selected).contains(.payload))
+        XCTAssertTrue(SkeletonElementParameterCatalog.addableKeys(for: selected).contains(.payload))
+
+        // «Set» on label and keypath (the inspector's string path), then «Add» payload and «Set» it as bool.
+        let selection = try XCTUnwrap(state.selectedNodePath)
+        state.updateElement(at: selection) { element in
+            XCTAssertTrue(SkeletonElementParameterKey.label.set(string: "Par agenten med denne HAVEN-en", on: &element))
+        }
+        state.updateElement(at: selection) { element in
+            XCTAssertTrue(SkeletonElementParameterKey.keypath.set(string: "entityExtension.extension.toolLinks.pairAgent", on: &element))
+        }
+        XCTAssertNil(state.applySelectedPayloadDraft("true", as: .bool))
+
+        let built = try XCTUnwrap(state.selectedElement)
+        guard case .Button(let pair) = built else { return XCTFail("Expected a Button, got \(built)") }
+        XCTAssertEqual(pair.keypath, "entityExtension.extension.toolLinks.pairAgent")
+        XCTAssertEqual(pair.label, "Par agenten med denne HAVEN-en")
+        guard case .bool(true)? = pair.payload else { return XCTFail("Payload is \(String(describing: pair.payload))") }
+        XCTAssertEqual(SkeletonElementParameterKey.payload.textValue(on: built), "true")
+
+        // Same wire value as Kjetil's JSON: compare the decoded fields of both encodings.
+        let expected = try JSONSerialization.jsonObject(with: Data(pairButtonJSON.utf8)) as? [String: [String: Any]]
+        let actual = try JSONSerialization.jsonObject(with: JSONEncoder().encode(built)) as? [String: [String: Any]]
+        let expectedButton = try XCTUnwrap(expected?["Button"])
+        let actualButton = try XCTUnwrap(actual?["Button"])
+        XCTAssertEqual(actualButton["keypath"] as? String, expectedButton["keypath"] as? String)
+        XCTAssertEqual(actualButton["label"] as? String, expectedButton["label"] as? String)
+        XCTAssertEqual(actualButton["payload"] as? Bool, true)
+    }
+
+    func testPayloadTypesMatchWebAndBadInputChangesNothing() throws {
+        let state = editor(agentCard())
+        state.selectNode(path(1, 0, 0, 2, 0))
+        XCTAssertNil(state.applySelectedPayloadDraft("42", as: .number))
+        XCTAssertEqual(SkeletonElementParameterKey.payload.textValue(on: try XCTUnwrap(state.selectedElement)), "42")
+        XCTAssertNil(state.applySelectedPayloadDraft("2,5", as: .number))
+        XCTAssertEqual(SkeletonElementParameterKey.payload.textValue(on: try XCTUnwrap(state.selectedElement)), "2.5")
+        XCTAssertNil(state.applySelectedPayloadDraft("  hei  ", as: .text))
+        XCTAssertEqual(SkeletonElementParameterKey.payload.textValue(on: try XCTUnwrap(state.selectedElement)), "hei")
+        XCTAssertNil(state.applySelectedPayloadDraft(#"{"agent": "mac", "force": true}"#, as: .json))
+        let json = try XCTUnwrap(SkeletonElementParameterKey.payload.textValue(on: try XCTUnwrap(state.selectedElement)))
+        XCTAssertTrue(json.contains("\"agent\""), json)
+        XCTAssertEqual(SkeletonPayloadEditing.kind(of: SkeletonElementParameterKey.payload.payloadValue(on: try XCTUnwrap(state.selectedElement))), .json)
+
+        let before = try encodedWorkingCopy(state)
+        XCTAssertEqual(state.applySelectedPayloadDraft("ja", as: .bool), SkeletonPayloadParseError.notBool.message)
+        XCTAssertEqual(state.applySelectedPayloadDraft("tolv", as: .number), SkeletonPayloadParseError.notNumber.message)
+        XCTAssertEqual(state.applySelectedPayloadDraft("{nope", as: .json), SkeletonPayloadParseError.invalidJSON.message)
+        XCTAssertEqual(try encodedWorkingCopy(state), before)
+
+        // Payload belongs to Button only; a Text has none.
+        state.selectNode(path(1, 0, 0, 0))
+        XCTAssertNotNil(state.applySelectedPayloadDraft("true", as: .bool))
+        XCTAssertFalse(SkeletonElementParameterCatalog.supportedKeys(for: state.selectedElement).contains(.payload))
+    }
+
+    func testPayloadIsRemovedWithTheInspectorAndUndoBringsItBack() throws {
+        let state = editor(agentCard())
+        state.selectNode(path(1, 0, 0, 2, 0))
+        XCTAssertNil(state.applySelectedPayloadDraft("true", as: .bool))
+        let selection = try XCTUnwrap(state.selectedNodePath)
+        state.updateElement(at: selection) { element in
+            SkeletonElementParameterKey.payload.clear(on: &element)
+        }
+        XCTAssertFalse(SkeletonElementParameterKey.payload.isSet(on: try XCTUnwrap(state.selectedElement)))
+        state.undo()
+        XCTAssertTrue(SkeletonElementParameterKey.payload.isSet(on: try XCTUnwrap(state.selectedElement)))
+    }
+
+    // Raw Node: editable JSON for the selected node, validated before anything changes, with undo.
+
+    func testRawNodeCanBeEditedValidatedAndUndone() throws {
+        let state = editor(agentCard())
+        state.selectNode(path(1, 0, 0, 2, 0))
+        let raw = try XCTUnwrap(state.selectedNodeRawJSON)
+        XCTAssertTrue(raw.contains("toolLinks.refresh"), raw)
+
+        XCTAssertNil(state.replaceSelectedNode(withRawJSON: pairButtonJSON))
+        let replaced = try XCTUnwrap(state.selectedElement)
+        guard case .Button(let pair) = replaced else { return XCTFail("Expected a Button, got \(replaced)") }
+        XCTAssertEqual(pair.keypath, "entityExtension.extension.toolLinks.pairAgent")
+        guard case .bool(true)? = pair.payload else { return XCTFail("Payload lost in raw edit") }
+        XCTAssertEqual(state.selectedNodePath, path(1, 0, 0, 2, 0))
+
+        let before = try encodedWorkingCopy(state)
+        guard case .invalidJSON? = state.replaceSelectedNode(withRawJSON: "{\"Button\": ") else {
+            return XCTFail("Broken JSON must be refused")
+        }
+        XCTAssertEqual(try encodedWorkingCopy(state), before)
+
+        state.undo()
+        guard case .Button(let restored) = try XCTUnwrap(state.selectedElement) else { return XCTFail("Undo lost the node") }
+        XCTAssertEqual(restored.keypath, "entityExtension.extension.toolLinks.refresh")
+    }
+
+    func testRawNodeCannotTurnTheRowTemplateIntoANonStack() throws {
+        let state = editor(agentCard())
+        state.selectNode(path(1, 0))
+        let before = try encodedWorkingCopy(state)
+        XCTAssertEqual(state.replaceSelectedNode(withRawJSON: #"{"Text":{"text":"x"}}"#), .rejectedAtPath)
+        XCTAssertEqual(try encodedWorkingCopy(state), before)
     }
 
     // Goal 2: the toolbar tools of the web editor (Forelder, ↑, ↓, Dupliser, Pakk inn, Slett).

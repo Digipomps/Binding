@@ -5,6 +5,8 @@ enum SkeletonElementParameterValueKind {
     case bool
     case double
     case string
+    /// A Button payload: bool, tall, tekst or JSON (the same value types the web inspector writes).
+    case payload
 }
 
 enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
@@ -37,6 +39,8 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
     case allowsEmptySelection
     case optionLabelKeypath
     case label
+    case payload
+    case payloadKeypath
     case axis
     case spacing
     case padding
@@ -54,6 +58,8 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
             return .bool
         case .width, .spacing, .padding:
             return .double
+        case .payload:
+            return .payload
         default:
             return .string
         }
@@ -68,6 +74,12 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
             case .TextArea(let textArea): return textArea.text != nil
             default: return false
             }
+        case .payload:
+            if case .Button(let button) = element { return button.payload != nil }
+            return false
+        case .payloadKeypath:
+            if case .Button(let button) = element { return button.payloadKeypath != nil }
+            return false
         case .endpoint:
             switch element {
             case .Text(let text): return text.url != nil
@@ -315,6 +327,14 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
             case .TextArea(let textArea): return textArea.text
             default: return nil
             }
+        case .payload:
+            if case .Button(let button) = element, let payload = button.payload {
+                return SkeletonPayloadEditing.draftText(for: payload)
+            }
+            return nil
+        case .payloadKeypath:
+            if case .Button(let button) = element { return button.payloadKeypath }
+            return nil
         case .endpoint:
             switch element {
             case .Text(let text): return text.url?.absoluteString
@@ -467,6 +487,10 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
         switch self {
         case .text:
             _ = set(string: "New text", on: &element)
+        case .payload:
+            set(payload: .bool(true), on: &element)
+        case .payloadKeypath:
+            _ = set(string: "id", on: &element)
         case .endpoint:
             _ = set(string: "cell:///Porthole", on: &element)
         case .keypath:
@@ -559,6 +583,13 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
                 element = .TextArea(textArea)
             default:
                 break
+            }
+        case .payload:
+            set(payload: nil, on: &element)
+        case .payloadKeypath:
+            if case .Button(var button) = element {
+                button.payloadKeypath = nil
+                element = .Button(button)
             }
         case .endpoint:
             switch element {
@@ -888,6 +919,21 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The Button payload as a value, or nil when the element has none.
+    func payloadValue(on element: SkeletonElement) -> ValueType? {
+        guard self == .payload, case .Button(let button) = element else { return nil }
+        return button.payload
+    }
+
+    /// Writes (or with nil removes) a Button payload. Returns false for other elements.
+    @discardableResult
+    func set(payload value: ValueType?, on element: inout SkeletonElement) -> Bool {
+        guard self == .payload, case .Button(var button) = element else { return false }
+        button.payload = value
+        element = .Button(button)
+        return true
+    }
+
     @discardableResult
     func set(string value: String, on element: inout SkeletonElement) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -910,6 +956,16 @@ enum SkeletonElementParameterKey: String, CaseIterable, Identifiable {
             default:
                 return false
             }
+        case .payload:
+            // The payload is typed; the inspector writes it through set(payload:).
+            return false
+        case .payloadKeypath:
+            if case .Button(var button) = element {
+                button.payloadKeypath = trimmed.isEmpty ? nil : trimmed
+                element = .Button(button)
+                return true
+            }
+            return false
         case .endpoint:
             switch element {
             case .Text(var text):
@@ -1319,7 +1375,7 @@ enum SkeletonElementParameterCatalog {
         case .Reference:
             return [.keypath, .topic, .filterTypes, .scaledToFit, .padding]
         case .Button:
-            return [.label, .keypath, .endpoint]
+            return [.label, .keypath, .payload, .payloadKeypath, .endpoint]
         case .ScrollView:
             return [.axis]
         case .Grid:
