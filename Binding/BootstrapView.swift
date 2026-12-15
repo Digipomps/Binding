@@ -423,6 +423,8 @@ actor BindingLocalCellRegistration {
             type: OrchestratorCell.self,
             resolver: resolver
         )
+        // HD-0696: the Butler panel's own orchestrator, so it never replaces the surface.
+        await BindingButlerAccess.registerPorthole(on: resolver)
         await register(
             name: "Perspective",
             cellScope: .identityUnique,

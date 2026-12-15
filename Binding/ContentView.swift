@@ -715,6 +715,8 @@ struct ContentView: View {
     @StateObject private var viewModel = PortholeBindingViewModel()
     @State private var legacyPortholeViewModel = PortholeViewModel()
     @StateObject private var editorState = EditorState()
+    /// HD-0696: Butler panel over the surface, reachable from every surface.
+    @StateObject private var butlerPanel = BindingButlerPanelModel()
     @StateObject private var bridgeStatusStore = BridgeConnectionStatusStore()
     @State private var floatingPanelsController = SkeletonEditorFloatingPanelsController()
     @AppStorage("edgeMenus.topExpansionStyle")
@@ -769,6 +771,24 @@ struct ContentView: View {
 
     var body: some View {
         shellRoot
+        .overlay(alignment: .trailing) {
+            if butlerPanel.isOpen && butlerPanelPresentation == .trailingPanel {
+                butlerPanelView
+                    .frame(width: BindingButlerAccess.panelWidth)
+                    .frame(maxHeight: .infinity)
+                    .background(.regularMaterial)
+                    .overlay(alignment: .leading) { Divider() }
+                    .shadow(color: .black.opacity(0.12), radius: 12, x: -2, y: 0)
+                    .transition(.move(edge: .trailing))
+            }
+        }
+#if os(iOS)
+        .sheet(isPresented: butlerSheetBinding) {
+            butlerPanelView
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+#endif
         .gesture(rotationHideShowGesture)
         .background(
             GeometryReader { proxy in
@@ -1882,6 +1902,49 @@ struct ContentView: View {
         selectPersonalCopilotDestination(.defaultDestination(for: tab))
     }
 
+    // MARK: HD-0696 Butler on every surface
+
+    private var butlerPanelPresentation: BindingButlerPanelPresentation {
+#if os(iOS)
+        BindingButlerPanelPresentation.choose(isCompactWidth: horizontalSizeClass == .compact)
+#else
+        .trailingPanel
+#endif
+    }
+
+#if os(iOS)
+    private var butlerSheetBinding: Binding<Bool> {
+        Binding(
+            get: { butlerPanel.isOpen && butlerPanelPresentation == .bottomSheet },
+            set: { isPresented in
+                if !isPresented { butlerPanel.close() }
+            }
+        )
+    }
+#endif
+
+    private var butlerPanelView: some View {
+        BindingButlerPanelView(model: butlerPanel) {
+            butlerPanel.close()
+            openContextualCopilotHelp()
+        }
+    }
+
+    private var butlerChatConfiguration: CellConfiguration {
+        BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled
+            ? ConfigurationCatalogCell.arendalsukaCopilotMenuConfiguration()
+            : ConfigurationCatalogCell.personalInviteChatMenuConfiguration()
+    }
+
+    private func toggleButlerPanel() {
+        withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.2)) {
+            butlerPanel.toggle(
+                configuration: butlerChatConfiguration,
+                context: contextualCopilotHelpPayload()
+            )
+        }
+    }
+
     private func openContextualCopilotHelp() {
         let payload = contextualCopilotHelpPayload()
         openCopilotChatSurfaceForHelp()
@@ -2122,14 +2185,15 @@ struct ContentView: View {
             .help("Velg Personal Co-Pilot-flate")
 
             Button {
-                openContextualCopilotHelp()
+                toggleButlerPanel()
             } label: {
-                personalCopilotChromeLabel("Hjelp", systemImage: "questionmark.circle")
+                personalCopilotChromeLabel(BindingButlerAccess.buttonTitle, systemImage: BindingButlerAccess.systemImage)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .accessibilityLabel("Hjelp")
-            .help("Åpne Co-Pilot Chat med kontekst fra aktiv flate.")
+            .accessibilityLabel(BindingButlerAccess.accessibilityLabel)
+            .accessibilityIdentifier("shell-butler-button")
+            .help(BindingButlerAccess.help)
 
             Button {
                 presentingFullLibrary = true
@@ -3209,13 +3273,15 @@ struct ContentView: View {
             .controlSize(.small)
 
             Button {
-                openContextualCopilotHelp()
+                toggleButlerPanel()
             } label: {
-                Label("Hjelp", systemImage: "questionmark.circle")
+                Label(BindingButlerAccess.buttonTitle, systemImage: BindingButlerAccess.systemImage)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help("Åpne Co-Pilot Chat med kontekst fra aktiv flate.")
+            .accessibilityLabel(BindingButlerAccess.accessibilityLabel)
+            .accessibilityIdentifier("shell-butler-button")
+            .help(BindingButlerAccess.help)
 
             Picker("Modus", selection: $editorMode) {
                 ForEach(EditorMode.allCases) { mode in
@@ -3301,14 +3367,15 @@ struct ContentView: View {
             .accessibilityLabel("Bibliotek")
 
             Button {
-                openContextualCopilotHelp()
+                toggleButlerPanel()
             } label: {
-                Image(systemName: "questionmark.circle")
+                Image(systemName: BindingButlerAccess.systemImage)
                     .frame(minWidth: 32, minHeight: 32)
             }
             .buttonStyle(.bordered)
             .controlSize(.regular)
-            .accessibilityLabel("Hjelp")
+            .accessibilityLabel(BindingButlerAccess.accessibilityLabel)
+            .accessibilityIdentifier("shell-butler-button")
 
             Menu {
                 convenienceToolsMenuContent
