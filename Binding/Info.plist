@@ -8,6 +8,8 @@
 	<string>HAVEN</string>
 	<key>HAVENDeviceIngressPublicOrigin</key>
 	<string>$(HAVEN_DEVICE_INGRESS_PUBLIC_ORIGIN)</string>
+	<key>HAVENDirectDistribution</key>
+	<string>$(HAVEN_DIRECT_DISTRIBUTION)</string>
 	<key>HAVENDeviceIngressAudience</key>
 	<string>$(HAVEN_DEVICE_INGRESS_AUDIENCE)</string>
 	<key>HAVENDeviceIngressChallengeIssuerBase64</key>

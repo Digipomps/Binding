@@ -308,7 +308,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
         switch self {
         case .inviteChat:
             return BindingPersonalCopilotV1Policy.arendalsukaConfigurationName
-        case .vaultIdeas:
+        case .vaultIdeas, .extendEntity:
             return rawValue
         default:
             return nil
@@ -415,19 +415,24 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
     static var visibleDestinations: [BindingPersonalCopilotDestination] {
         visibleDestinations(
             appStoreCatalogGateEnabled:
-                BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled
+                BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
+            directDistribution: BindingPersonalCopilotV1Policy.directDistributionEnabled
         )
     }
 
     static func visibleDestinations(
-        appStoreCatalogGateEnabled: Bool
+        appStoreCatalogGateEnabled: Bool,
+        directDistribution: Bool = false
     ) -> [BindingPersonalCopilotDestination] {
         guard appStoreCatalogGateEnabled else { return allCases }
+        let allowedNames = BindingPersonalCopilotV1Policy.allowedConfigurationNames(
+            directDistribution: directDistribution
+        )
         return allCases.filter { destination in
             guard let releaseConfigurationName = destination.releaseConfigurationName else {
                 return false
             }
-            return BindingPersonalCopilotV1Policy.releaseAllowedConfigurationNames.contains(
+            return allowedNames.contains(
                 releaseConfigurationName
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .lowercased()

@@ -1358,6 +1358,34 @@ struct BindingTests {
         ])
     }
 
+    /// App Store-utgaven skal fortsatt være smal. Bare et Developer ID-bygg med
+    /// `HAVEN_DIRECT_DISTRIBUTION=YES` slipper «Utvid entiteten», der HAVEN pares med
+    /// HAVEN Agent (HD-0527, 16.12.2026).
+    @Test func directDistributionAddsOnlyExtendEntityToTheReleaseGate() {
+        let extend = BindingEntityScaffoldExtensionCell.menuConfiguration()
+        #expect(!BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(extend, directDistribution: false))
+        #expect(BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(extend, directDistribution: true))
+
+        var spoofed = extend
+        spoofed.cellReferences = [CellReference(endpoint: "cell:///WorkflowStudio", label: "entityExtension")]
+        #expect(!BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(spoofed, directDistribution: true))
+
+        let conference = ConfigurationCatalogCell.conferenceDemoLauncherWorkbenchConfiguration()
+        #expect(!BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(conference, directDistribution: true))
+
+        #expect(BindingPersonalCopilotDestination.visibleDestinations(
+            appStoreCatalogGateEnabled: true, directDistribution: false
+        ) == [.inviteChat, .vaultIdeas])
+        #expect(BindingPersonalCopilotDestination.visibleDestinations(
+            appStoreCatalogGateEnabled: true, directDistribution: true
+        ) == [.inviteChat, .extendEntity, .vaultIdeas])
+
+        #expect(BindingPersonalCopilotV1Policy.directDistributionEnabled(infoValue: "YES"))
+        #expect(!BindingPersonalCopilotV1Policy.directDistributionEnabled(infoValue: ""))
+        #expect(!BindingPersonalCopilotV1Policy.directDistributionEnabled(infoValue: "$(HAVEN_DIRECT_DISTRIBUTION)"))
+        #expect(!BindingPersonalCopilotV1Policy.directDistributionEnabled(infoValue: nil))
+    }
+
     /// Debug er eierens eget bygg: der skal «Utvid entiteten» → «Ber om tilgang» være
     /// synlig, ellers lander «Svar i HAVEN» fra HAVEN Agent på en flate uten forespørselen.
     @Test func appStoreGateIsOffInDebugUnlessAskedForAndAlwaysOnInRelease() {

@@ -31,6 +31,31 @@ struct AppStoreMetadataTests {
         })
     }
 
+    /// App Store-arkivet skal være smalt: prosjektet setter aldri HAVEN_DIRECT_DISTRIBUTION.
+    /// Bare et Developer ID-bygg som sender den på kommandolinjen, slipper «Utvid entiteten».
+    @Test func directDistributionIsOptInOnTheCommandLineOnly() throws {
+        let repositoryRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let infoData = try Data(contentsOf: repositoryRoot
+            .appendingPathComponent("Binding", isDirectory: true)
+            .appendingPathComponent("Info.plist"))
+        let info = try #require(
+            try PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any]
+        )
+        #expect(
+            info[BindingPersonalCopilotV1Policy.directDistributionInfoKey] as? String
+                == "$(HAVEN_DIRECT_DISTRIBUTION)"
+        )
+        let project = try String(
+            contentsOf: repositoryRoot
+                .appendingPathComponent("Binding.xcodeproj", isDirectory: true)
+                .appendingPathComponent("project.pbxproj"),
+            encoding: .utf8
+        )
+        #expect(!project.contains("HAVEN_DIRECT_DISTRIBUTION"))
+    }
+
     @Test func deviceIngressRolloutIsExplicitAndIndependentOfDemoCatalog() throws {
         let repositoryRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

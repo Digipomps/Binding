@@ -116,6 +116,33 @@ enum BindingPersonalCopilotV1Policy {
         "vault / ideas"
     ]
 
+    /// Direkte distribusjon (Developer ID, Kjetils egen app) settes med byggeinnstillingen
+    /// `HAVEN_DIRECT_DISTRIBUTION=YES`, som havner i Info.plist. App Store-arkivet setter den
+    /// ikke, og er da like smalt som før. Bare «Utvid entiteten» slippes i tillegg: den er
+    /// flaten der HAVEN pares med HAVEN Agent på samme maskin (HD-0527, Kjetil 14.12.2026).
+    nonisolated static let directDistributionInfoKey = "HAVENDirectDistribution"
+    nonisolated static let directDistributionAllowedConfigurationNames: Set<String> = [
+        "utvid entiteten"
+    ]
+
+    nonisolated static var directDistributionEnabled: Bool {
+        directDistributionEnabled(
+            infoValue: Bundle.main.object(forInfoDictionaryKey: directDistributionInfoKey)
+        )
+    }
+
+    nonisolated static func directDistributionEnabled(infoValue: Any?) -> Bool {
+        guard let value = infoValue as? String else { return false }
+        let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized == "1" || normalized == "true" || normalized == "yes"
+    }
+
+    nonisolated static func allowedConfigurationNames(directDistribution: Bool) -> Set<String> {
+        directDistribution
+            ? releaseAllowedConfigurationNames.union(directDistributionAllowedConfigurationNames)
+            : releaseAllowedConfigurationNames
+    }
+
     nonisolated static var approvedRemoteHosts: Set<String> {
         var hosts: Set<String> = ["haven.digipomps.org"]
 #if DEBUG
@@ -372,7 +399,18 @@ enum BindingPersonalCopilotV1Policy {
     }
 
     nonisolated static func isAllowedInPersonalCopilotV1(_ configuration: CellConfiguration) -> Bool {
+        isAllowedInPersonalCopilotV1(configuration, directDistribution: directDistributionEnabled)
+    }
+
+    nonisolated static func isAllowedInPersonalCopilotV1(
+        _ configuration: CellConfiguration,
+        directDistribution: Bool
+    ) -> Bool {
         let normalizedName = normalizedConfigurationName(configuration.name)
+        if directDistribution, directDistributionAllowedConfigurationNames.contains(normalizedName) {
+            return declaredEndpoints(in: configuration).allSatisfy(isApprovedEndpoint)
+                && endpointsMatchReleaseSurface(configuration, normalizedName: normalizedName)
+        }
         guard releaseAllowedConfigurationNames.contains(normalizedName),
               declaredEndpoints(in: configuration).allSatisfy(isApprovedEndpoint),
               endpointsMatchReleaseSurface(configuration, normalizedName: normalizedName) else {
@@ -436,6 +474,8 @@ enum BindingPersonalCopilotV1Policy {
             allowedEndpointNames = ["arendalsukaparticipantprogram"]
         case "vault / ideas":
             allowedEndpointNames = ["vault", "graphindex"]
+        case "utvid entiteten":
+            allowedEndpointNames = ["entityscaffoldextension"]
         default:
             return false
         }
