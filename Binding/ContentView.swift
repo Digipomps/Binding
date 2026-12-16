@@ -747,7 +747,6 @@ struct ContentView: View {
     @State private var configurationLoadTask: Task<Void, Never>?
     @State private var configurationLoadCoordinator = BindingSerializedConfigurationLoadCoordinator()
     @State private var initialRuntimeBootstrapTask: Task<Void, Never>?
-    @State private var startupNavigationGeneration = UUID()
     @State private var conferenceNavigationStack: [CellConfiguration] = []
     @State private var hostingWindowNumber: Int?
     @State private var incomingURLConsumerID = UUID()
@@ -2244,13 +2243,13 @@ struct ContentView: View {
     @MainActor
     private func startInitialRuntimeBootstrapIfNeeded() {
         guard initialRuntimeBootstrapTask == nil, activeConfiguration == nil else { return }
-        let generation = startupNavigationGeneration
         drainPendingIncomingURLs()
         initialRuntimeBootstrapTask = Task { @MainActor in
-            await runtimeRouteQueue.waitForIdle()
-            guard startupSelectionIsCurrent(generation) else { return }
+            await configurationLoadCoordinator.waitForStartupNavigation(routes: runtimeRouteQueue)
+            guard startupSelectionIsCurrent() else { return }
             let outcome = await BindingRuntimeBootstrap.requestAuthenticatedRuntime(retryAfterFailure: true)
-            guard startupSelectionIsCurrent(generation) else { return }
+            await configurationLoadCoordinator.waitForStartupNavigation(routes: runtimeRouteQueue)
+            guard startupSelectionIsCurrent() else { return }
             guard outcome == .ready else {
                 loadErrorMessage = outcome == .authenticationUnavailable
                     ? "Autentisering ble ikke fullført. Åpne flaten på nytt for å prøve igjen."
@@ -2266,11 +2265,12 @@ struct ContentView: View {
                     throw StartupRestorationError.portholeUnavailable
                 }
                 let saved = try await porthole.savedStartupConfiguration(requester: identity)
-                await runtimeRouteQueue.waitForIdle()
-                guard let currentIdentity = await privateRequesterIdentity(),
+                let currentIdentity = await privateRequesterIdentity()
+                await configurationLoadCoordinator.waitForStartupNavigation(routes: runtimeRouteQueue)
+                guard let currentIdentity,
                       currentIdentity.referencesSameSigningIdentity(as: identity),
                       (CellBase.defaultCellResolver as? CellResolver) === resolver,
-                      startupSelectionIsCurrent(generation) else { return }
+                      startupSelectionIsCurrent() else { return }
                 let configuration = Self.effectiveDemoStartConfiguration(storedConfiguration: saved)
                 diagnosticsStore.record(domain: "binding.startup", message: "Åpner startflaten \(configuration.name).")
                 editorMode = .view
@@ -2279,8 +2279,8 @@ struct ContentView: View {
                     startupPorthole: StartupPorthole(resolver: resolver, owner: identity, cell: porthole)
                 )
             } catch {
-                await runtimeRouteQueue.waitForIdle()
-                guard startupSelectionIsCurrent(generation) else { return }
+                await configurationLoadCoordinator.waitForStartupNavigation(routes: runtimeRouteQueue)
+                guard startupSelectionIsCurrent() else { return }
                 loadErrorMessage = "Kunne ikke lese den lagrede arbeidsflaten. Åpne HAVEN på nytt eller velg en flate i biblioteket."
                 diagnosticsStore.record(
                     severity: .error, domain: "binding.startup",
@@ -2291,8 +2291,8 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func startupSelectionIsCurrent(_ generation: UUID) -> Bool {
-        !Task.isCancelled && startupNavigationGeneration == generation && activeConfiguration == nil
+    private func startupSelectionIsCurrent() -> Bool {
+        !Task.isCancelled && activeConfiguration == nil
     }
 
     private enum StartupRestorationError: Error {
@@ -4207,7 +4207,6 @@ struct ContentView: View {
         provenance: ConfigurationProvenance,
         startupPorthole: StartupPorthole? = nil
     ) -> Task<Void, Never> {
-        startupNavigationGeneration = UUID()
         prepareConferenceNavigation(for: configuration, mode: navigationMode)
         let task = configurationLoadCoordinator.enqueue {
             await loadConfigurationForEditing(configuration, provenance: provenance, startupPorthole: startupPorthole)

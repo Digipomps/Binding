@@ -440,6 +440,8 @@ final class BindingRuntimeRouteQueue {
         }
     }
 
+    var isIdle: Bool { worker == nil }
+
     private func runWithTimeout(
         _ operation: @escaping @MainActor (BindingRuntimeRouteExecution) async -> Void
     ) async -> Outcome {
@@ -480,6 +482,7 @@ final class BindingRuntimeRouteQueue {
 @MainActor
 final class BindingSerializedConfigurationLoadCoordinator {
     private var tail: Task<Void, Never>?
+    private var tailID: UUID?
 
     @discardableResult
     func enqueue(
@@ -487,7 +490,15 @@ final class BindingSerializedConfigurationLoadCoordinator {
     ) -> Task<Void, Never> {
         let previous = tail
         previous?.cancel()
-        let task = Task { @MainActor in
+        let id = UUID()
+        tailID = id
+        let task = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.tailID == id {
+                    self.tail = nil
+                    self.tailID = nil
+                }
+            }
             if let previous {
                 await previous.value
             }
@@ -500,6 +511,16 @@ final class BindingSerializedConfigurationLoadCoordinator {
 
     func cancelAll() {
         tail?.cancel()
+    }
+
+    func waitForStartupNavigation(routes: BindingRuntimeRouteQueue) async {
+        while !Task.isCancelled {
+            await routes.waitForIdle()
+            if let currentLoad = tail {
+                await currentLoad.value
+            }
+            if routes.isIdle && tail == nil { return }
+        }
     }
 }
 

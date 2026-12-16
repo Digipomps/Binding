@@ -385,6 +385,55 @@ struct DeepLinkDeliveryTests {
         #expect(finished == [.timedOut, .completed])
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func startupWaitsForIncomingConfigurationAdmission(hasSavedPorthole: Bool, allowsLinkedSurface: Bool) async throws {
+        let queue = BindingRuntimeRouteQueue()
+        let coordinator = BindingSerializedConfigurationLoadCoordinator()
+        let consumer = UUID()
+        let scene = UUID()
+        let center = NotificationCenter()
+        let url = try #require(URL(string: "haven://open?schema=haven.surface-launch.v1&surfaceID=published&intent=view"))
+        let inherited = ContentView.defaultDemoStartConfiguration()
+        var saved = inherited
+        saved.uuid = UUID()
+        var published = inherited
+        published.uuid = UUID()
+        if !allowsLinkedSurface {
+            published.name = "Published surface outside the Release catalog"
+        }
+        var opened: CellConfiguration?
+        defer {
+            BindingIncomingURLBridge.releaseAll(consumerID: consumer)
+            BindingIncomingURLBridge.discardTargetedPending(targetWindowNumber: nil, targetSceneID: scene)
+        }
+        #expect(BindingIncomingURLBridge.post(url: url, targetSceneID: scene, notificationCenter: center))
+        let lease = try #require(BindingIncomingURLBridge.leaseNextPending(
+            consumerID: consumer, hostingWindowNumber: nil, hostingSceneID: scene
+        ))
+        BindingIncomingURLBridge.enqueue(lease, consumerID: consumer, on: queue) { incomingURL, _ in
+            #expect(incomingURL == url)
+            coordinator.enqueue {
+                guard BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(published) else { return }
+                opened = published
+            }
+        } completion: { _ in }
+
+        await coordinator.waitForStartupNavigation(routes: queue)
+        if opened == nil {
+            opened = ContentView.effectiveDemoStartConfiguration(
+                storedConfiguration: hasSavedPorthole ? saved : nil, releaseCatalogGate: true
+            )
+        }
+        if allowsLinkedSurface {
+            #expect(opened?.uuid == published.uuid)
+        } else if hasSavedPorthole {
+            #expect(opened?.uuid == saved.uuid)
+        } else {
+            #expect(opened?.cellReferences?.contains { $0.endpoint == "cell:///PersonalChatHub" } == true)
+            #expect(opened?.name == inherited.name)
+        }
+    }
+
     @Test func lifecycleCancellationReleasesLeasesAndRestartsWithOneWorker() async throws {
         BindingIncomingURLBridge.resetForTesting()
         defer { BindingIncomingURLBridge.resetForTesting() }
