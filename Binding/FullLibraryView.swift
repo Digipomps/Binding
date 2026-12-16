@@ -1865,25 +1865,27 @@ final class FullLibraryViewModel: ObservableObject {
             }
             availability = .available(endpoint: endpoint)
         } catch {
+            let cause = Self.catalogErrorText(error)
+            NSLog("[Library] ConfigurationCatalog failed: %@", cause)
             if let cachedSnapshot = queryResultCache[querySignature],
                !cachedSnapshot.results.isEmpty {
                 applyCachedQuerySnapshot(cachedSnapshot)
-                availability = .unavailable(reason: "Kunne ikke nå ConfigurationCatalog. Viser siste query-cache.")
+                availability = .unavailable(reason: "Kunne ikke nå ConfigurationCatalog (\(cause)). Viser siste query-cache.")
                 statusLine = "Staging er utilgjengelig. Viser siste query-cache fra \(presentedCatalogEndpoint(cachedSnapshot.endpoint))."
-                appendWarning("Staging-katalogen svarte ikke. Viser siste query-cache i stedet.")
+                appendWarning("Staging-katalogen svarte ikke: \(cause). Viser siste query-cache i stedet.")
                 return
             }
             let offlineResults = offlineFallbackResults()
             results = offlineResults
             facetSections = deriveFacetSections(from: offlineResults)
             selectedResultID = preferredSelectionID(in: results, currentSelectionID: selectedResultID)
-            availability = .unavailable(reason: "Kunne ikke nå ConfigurationCatalog.")
+            availability = .unavailable(reason: "Kunne ikke nå ConfigurationCatalog: \(cause)")
             statusLine = offlineResults.isEmpty
                 ? "Kun offline-cached favoritter/templates er tilgjengelig."
                 : "Staging er utilgjengelig. Viser lokal cache med preview og filtre."
-            if !offlineResults.isEmpty {
-                replaceWarnings(with: ["Staging-katalogen svarte ikke. Viser lokal cache i stedet."])
-            }
+            replaceWarnings(with: [offlineResults.isEmpty
+                ? "Feil fra katalogen: \(cause)"
+                : "Staging-katalogen svarte ikke: \(cause). Viser lokal cache i stedet."])
             catalogMode = offlineResults.isEmpty ? .unknown : .directEntriesFallback
             connectivity = ConnectivitySnapshot(onlineSources: 0, degradedSources: 0, offlineSources: 1)
         }
@@ -1954,7 +1956,22 @@ final class FullLibraryViewModel: ObservableObject {
                 operation: operation
             )
         } catch {
+            // Optional calls may fail without stopping the view, but never silently.
+            NSLog("[Library] catalog operation %@ at %@ failed: %@", name, endpoint, Self.catalogErrorText(error))
             return nil
+        }
+    }
+
+    /// The real cause, shown to the user and written to the log (never a fixed text alone).
+    nonisolated static func catalogErrorText(_ error: Error) -> String {
+        switch error as? LibraryError {
+        case .resolverUnavailable?: return "resolveren er ikke klar"
+        case .identityUnavailable?: return "ingen identitet tilgjengelig"
+        case .runtimeRegistrationUnavailable?: return "runtime er ikke registrert"
+        case .catalogUnavailable?: return "katalogcellen finnes ikke"
+        case .catalogCandidateTimedOut(let endpoint)?: return "tidsavbrudd mot \(endpoint)"
+        case .catalogOperationTimedOut(let endpoint, let name)?: return "tidsavbrudd i \(name) mot \(endpoint)"
+        case nil: return String(describing: error)
         }
     }
 
