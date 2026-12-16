@@ -68,9 +68,8 @@ final class ButlerAccessOnEverySurfaceTests: XCTestCase {
         if CellBase.defaultIdentityVault == nil {
             CellBase.defaultIdentityVault = await EphemeralIdentityVault().initialize()
         }
-        let identity = try XCTUnwrap(
-            await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: true)
-        )
+        let maybeIdentity = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: true)
+        let identity = try XCTUnwrap(maybeIdentity)
         try? await resolver.addCellResolve(
             name: "Porthole",
             cellScope: .identityUnique,
@@ -82,12 +81,10 @@ final class ButlerAccessOnEverySurfaceTests: XCTestCase {
         // Registering twice is harmless (the app's bootstrap and the panel both do it).
         await BindingButlerAccess.registerPorthole(on: resolver)
 
-        let surface = try XCTUnwrap(
-            try await resolver.cellAtEndpoint(endpoint: "cell:///Porthole", requester: identity) as? OrchestratorCell
-        )
-        let butler = try XCTUnwrap(
-            try await resolver.cellAtEndpoint(endpoint: BindingButlerAccess.portholeEndpoint, requester: identity) as? OrchestratorCell
-        )
+        let maybeSurface = try await resolver.cellAtEndpoint(endpoint: "cell:///Porthole", requester: identity) as? OrchestratorCell
+        let surface = try XCTUnwrap(maybeSurface)
+        let maybeButler = try await resolver.cellAtEndpoint(endpoint: BindingButlerAccess.portholeEndpoint, requester: identity) as? OrchestratorCell
+        let butler = try XCTUnwrap(maybeButler)
         XCTAssertFalse(surface === butler, "The Butler must not share the surface's Porthole")
         XCTAssertNotEqual(surface.uuid, butler.uuid)
 
@@ -99,9 +96,8 @@ final class ButlerAccessOnEverySurfaceTests: XCTestCase {
         butlerConfiguration.skeleton = .Text(SkeletonText(text: "butler"))
         try await butler.loadCellConfiguration(butlerConfiguration, requester: identity)
 
-        let again = try XCTUnwrap(
-            try await resolver.cellAtEndpoint(endpoint: "cell:///Porthole", requester: identity) as? OrchestratorCell
-        )
+        let maybeAgain = try await resolver.cellAtEndpoint(endpoint: "cell:///Porthole", requester: identity) as? OrchestratorCell
+        let again = try XCTUnwrap(maybeAgain)
         XCTAssertTrue(again === surface, "Opening the Butler must leave the surface's Porthole in place")
     }
 
