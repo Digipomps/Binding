@@ -703,6 +703,7 @@ struct ContentView: View {
     @StateObject private var viewModel = PortholeBindingViewModel()
     @State private var legacyPortholeViewModel = PortholeViewModel()
     @StateObject private var editorState = EditorState()
+    @StateObject private var editorHelper = EditorHelperSession()
     @StateObject private var bridgeStatusStore = BridgeConnectionStatusStore()
     @State private var floatingPanelsController = SkeletonEditorFloatingPanelsController()
     @AppStorage("edgeMenus.topExpansionStyle")
@@ -801,7 +802,9 @@ struct ContentView: View {
             EmptyView()
 #else
             if editorMode == .edit && !usesCompactEditorChrome {
-                SkeletonModifierInspectorPanel(editorState: editorState)
+                editorTools
+                    .frame(width: 380)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                     .padding(.trailing, 12)
                     .padding(.top, topChromeHeight + 12)
             }
@@ -847,6 +850,7 @@ struct ContentView: View {
                     return
                 }
                 applyWorkingCopyToViewer()
+                editorHelper.reset()
                 editorState.endEditing()
                 compactEditorDrawerVisible = false
                 componentPlacementState.clear()
@@ -870,7 +874,8 @@ struct ContentView: View {
             floatingPanelsController.setEditing(
                 mode == .edit,
                 editorState: editorState,
-                componentsPanelRootView: componentsFloatingPanelRootView
+                componentsPanelRootView: componentsFloatingPanelRootView,
+                toolsPanelRootView: AnyView(editorTools)
             )
         }
         .onChange(of: editorState.selectedNodePath) { _, selectedPath in
@@ -887,12 +892,14 @@ struct ContentView: View {
             floatingPanelsController.setEditing(
                 editorMode == .edit,
                 editorState: editorState,
-                componentsPanelRootView: componentsFloatingPanelRootView
+                componentsPanelRootView: componentsFloatingPanelRootView,
+                toolsPanelRootView: AnyView(editorTools)
             )
             drainPendingIncomingURLs()
         }
         .onDisappear {
             runtimeRouteDeliveryActive = false
+            editorHelper.reset()
             floatingPanelsController.closePanels()
             configurationLoadTask?.cancel()
             configurationLoadCoordinator.cancelAll()
@@ -912,7 +919,8 @@ struct ContentView: View {
                 )
             }
         }
-        .onChange(of: editorState.revision) { _, _ in
+        .onChange(of: editorState.revision) { _, revision in
+            if editorHelper.revision != revision { editorHelper.reset() }
             refreshDiagnosticsValidation()
         }
         .onChange(of: activeConfiguration?.uuid) { _, _ in
@@ -1164,7 +1172,7 @@ struct ContentView: View {
 
     private var portholeCanvas: some View {
         PortholeCanvas(
-            skeleton: renderedSkeleton,
+            skeleton: editorHelper.preview(in: editorState) ?? renderedSkeleton,
             isEditing: editorMode == .edit,
             activeConfigurationName: activeConfiguration?.name,
             onOpenMeeting: { queueConfigurationLoad($0, provenance: .hostPrepared) },
@@ -1194,6 +1202,11 @@ struct ContentView: View {
                 return inserted
             }
         )
+        .disabled(editorHelper.preview(in: editorState) != nil)
+        .allowsHitTesting(editorHelper.preview(in: editorState) == nil)
+        .safeAreaInset(edge: .top) {
+            if editorHelper.preview(in: editorState) != nil { EditorProposalBadge().padding(5) }
+        }
 #if canImport(AppKit)
         .background(
             BindingHostingWindowReader { window in
@@ -3634,7 +3647,44 @@ struct ContentView: View {
 #endif
     }
 
+    private var editorTools: some View {
+        EditorToolsPanel(editor: editorState, session: editorHelper, compact: false, connect: connectEditorHelper) {
+            SkeletonModifierInspectorPanel(editorState: editorState)
+        }
+    }
+
+    private func connectEditorHelper() async throws -> EditorHelperBridge {
+        guard let draft = editorState.workingConfiguration,
+              let resolver = CellBase.defaultCellResolver as? CellResolver else { throw EditorHelperError.unavailable }
+        // Never take the helper destination from an imported skeleton or model reply.
+        let catalogs = configuredCatalogSources().compactMap { catalogOrigin(from: $0.endpoint) }
+        let source = editorState.currentSourceBackedContext?.sourceCellEndpoint ?? draft.discovery?.sourceCellEndpoint
+        let origin: CatalogOrigin?
+        if let source, let remote = catalogOrigin(from: source) {
+            origin = catalogs.first { $0.host.lowercased() == remote.host.lowercased() && $0.port == remote.port }
+        } else {
+            origin = catalogs.count == 1 ? catalogs.first : nil
+        }
+        guard let origin else { throw EditorHelperError.rejected("Fant ingen entydig bro til redigeringscellen.") }
+        let identity = await privateRequesterIdentity()
+        guard let requester = await requesterIdentity(for: preferredRequesterDescriptor(for: draft), fallback: identity)
+            else { throw EditorHelperError.unavailable }
+        return EditorHelperBridge(
+            editor: normalizeEndpointForResolver("cell:///SkeletonEditor", origin: origin, resolver: resolver),
+            chat: normalizeEndpointForResolver("cell:///PersonalChatHub", origin: origin, resolver: resolver),
+            resolver: resolver, requester: requester
+        )
+    }
+
     private var compactEditorDrawer: some View {
+        EditorToolsPanel(editor: editorState, session: editorHelper, compact: true, connect: connectEditorHelper) {
+            compactInspector
+        }
+        .frame(maxHeight: compactEditorDrawerMaxHeight)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var compactInspector: some View {
         VStack(alignment: .leading, spacing: 10) {
             Capsule(style: .continuous)
                 .fill(Color.secondary.opacity(0.28))
