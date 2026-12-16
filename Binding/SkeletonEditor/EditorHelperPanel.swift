@@ -232,7 +232,7 @@ struct EditorHelperPanel: View {
         if !proposal.uncheckedEndpoints.isEmpty {
             warning("Ikke sjekket: " + proposal.uncheckedEndpoints.joined(separator: ", "))
         }
-        if !canEdit { Text("Forslaget kan ikke godtas i dette utkastet.").font(.caption) }
+        if !canEdit { Text("Godta krever skrivetilgang og et forslag som bare endrer sidens skeleton.").font(.caption) }
         ViewThatFits(in: .horizontal) {
             HStack { buttons(proposal) }.fixedSize()
             VStack(alignment: .leading) { buttons(proposal) }

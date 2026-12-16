@@ -5,7 +5,8 @@ import Foundation
 /// WP5 consumes the cell projection. Validation and model calls stay in SkeletonEditor.
 struct EditorHelperState: Decodable {
     struct Preview: Decodable {
-        let kind, json: String
+        let kind: String
+        let json: String?
     }
     struct Reply: Decodable {
         let question, kind, text, model, provider: String
@@ -38,6 +39,23 @@ struct EditorHelperState: Decodable {
     var proposalJSON: String? {
         guard helper.proposal != nil, preview?.kind == "proposal" else { return nil }
         return preview?.json
+    }
+
+    /// Binding edits the skeleton only. Never silently accept a partial configuration,
+    /// introduce new host bindings or let a model replace the source of a page.
+    func checkedSkeleton() -> SkeletonElement? {
+        guard let proposalJSON,
+              var draft = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              var proposed = try? JSONSerialization.jsonObject(with: Data(proposalJSON.utf8)) as? [String: Any],
+              let config = try? JSONDecoder().decode(CellConfiguration.self, from: Data(proposalJSON.utf8)),
+              let skeleton = config.skeleton else { return nil }
+        draft.removeValue(forKey: "skeleton")
+        proposed.removeValue(forKey: "skeleton")
+        guard NSDictionary(dictionary: draft).isEqual(to: proposed) else { return nil }
+        var subtree = CellConfiguration(name: "Preview")
+        subtree.skeleton = skeleton
+        guard CellConfigurationEndpointRetargeting.isSafeForUntrustedImport(subtree) else { return nil }
+        return skeleton
     }
 
     var examples: [String] {
@@ -105,7 +123,10 @@ final class EditorHelperSession: ObservableObject {
         case ask(String), adjust(String, String), reject(String), accept(String)
     }
     static let choiceScript = "choose-language-model-v1"
-    @Published private(set) var state: EditorHelperState?
+    @Published private(set) var state: EditorHelperState? {
+        didSet { checkedPreview = state?.checkedSkeleton() }
+    }
+    private var checkedPreview: SkeletonElement?
     @Published private(set) var busy = false
     @Published private(set) var error: String?
     @Published private(set) var revision: Int?
@@ -114,7 +135,7 @@ final class EditorHelperSession: ObservableObject {
     private var ticket = UUID()
 
     static func selectedPath(_ path: SkeletonNodePath?) -> String? {
-        path.map { "root" + $0.indices.map { ".\($0)" }.joined() }
+        path.map { SkeletonEditPath(indices: $0.indices).description }
     }
 
     static func canAccept(_ editor: EditorState) -> Bool {
@@ -123,8 +144,7 @@ final class EditorHelperSession: ObservableObject {
     }
 
     func preview(in editor: EditorState) -> SkeletonElement? {
-        guard revision == editor.revision, let json = state?.proposalJSON else { return nil }
-        return try? JSONDecoder().decode(CellConfiguration.self, from: Data(json.utf8)).skeleton
+        revision == editor.revision ? checkedPreview : nil
     }
 
     func reset() {
@@ -172,7 +192,10 @@ final class EditorHelperSession: ObservableObject {
             guard ticket == token, revision == editor.revision else { return }
             state = result
         } catch {
-            if token == ticket { self.error = message(error) }
+            if token == ticket {
+                state = nil
+                self.error = message(error)
+            }
         }
     }
 
@@ -245,8 +268,17 @@ final class EditorHelperSession: ObservableObject {
 
     func choose(_ key: String, payload: Object) async throws -> Object {
         guard let bridge, state?.helper.scriptID == Self.choiceScript else { throw EditorHelperError.unavailable }
+        let token = ticket
+        if key == "confirmStep" {
+            let current = try await bridge.request("chatHub.state")
+            guard case .object(let active)? = current["onboarding"],
+                  case .object(let dryRun)? = active["lastDryRun"],
+                  case .string(let id)? = payload["id"], dryRun["id"] == .string(id),
+                  token == ticket else { throw EditorHelperError.stale }
+        }
         let response = try await bridge.request("chatHub.onboarding." + key, payload)
         let chat = try await bridge.request("chatHub.state")
+        guard token == ticket else { throw EditorHelperError.stale }
         guard case .object(var dialog)? = chat["onboarding"],
               case .object(let script)? = dialog["script"],
               case .string(Self.choiceScript)? = script["scriptID"] else { throw EditorHelperError.stale }

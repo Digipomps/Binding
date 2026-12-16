@@ -22,9 +22,10 @@ struct EditorModelChoice: View {
                     if let message = BindingChatValue.string(dialog["message"]) { Text(verbatim: message) }
                     if let error { Text(verbatim: error).foregroundStyle(.orange) }
                     if let dryRun = BindingChatValue.object(dialog["lastDryRun"]),
+                       let id = BindingChatValue.string(dryRun["id"]),
                        let summary = BindingChatValue.string(dryRun["understoodSummary"]) {
                         Text(verbatim: summary)
-                        Button("Lagre dette steget") { run("confirmStep") }.buttonStyle(.borderedProminent)
+                        Button("Lagre dette steget") { run("confirmStep", ["id": .string(id)]) }.buttonStyle(.borderedProminent)
                     } else if let step = BindingChatValue.object(dialog["currentStep"]) {
                         Text(verbatim: BindingChatValue.string(step["prompt"]) ?? "")
                         let options = BindingChatValue.list(step["options"]) ?? []

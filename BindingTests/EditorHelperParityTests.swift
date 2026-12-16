@@ -21,8 +21,15 @@ final class EditorHelperParityTests: XCTestCase {
     private func configuration(_ accepted: Bool) -> CellConfiguration {
         var page = CellConfiguration(name: "Intervjuer")
         page.uuid = "wp5"
+        let fields: [SkeletonElement] = [.Text(SkeletonText(keypath: "sted")), .Text(SkeletonText(keypath: "status"))]
+        let row = SkeletonVStack(elements: accepted ? fields : [.HStack(SkeletonHStack(elements: fields))])
+        let list = SkeletonList(elements: [
+            .object(["sted": .string("Oslo"), "status": .string("transkribert")]),
+            .object(["sted": .string("Bergen"), "status": .string("transkribert")]),
+            .object(["sted": .string("Tromsø"), "status": .string("ikke startet")])
+        ], flowElementSkeleton: row)
         page.skeleton = .VStack(SkeletonVStack(elements: [
-            .Text(SkeletonText(text: "Intervjuer")), .Text(SkeletonText(text: accepted ? "Etter" : "Før"))
+            .Text(SkeletonText(text: "Intervjuer")), .List(list)
         ]))
         return page
     }
@@ -106,7 +113,7 @@ final class EditorHelperParityTests: XCTestCase {
         let (editor, session) = await start()
         XCTAssertNil(session.error)
         let id = ValueType.string(documentID)
-        try assertPayload(calls[1].1, ["path": .string("root.1"), "documentID": id])
+        try assertPayload(try XCTUnwrap(calls.first { $0.0 == "editor.select" }).1, ["path": .string("root.1"), "documentID": id])
         await session.perform(.ask("Lag forslag"), in: editor)
         try assertPayload(try XCTUnwrap(calls.first { $0.0 == "editor.helper.ask" }).1,
                           ["question": .string("Lag forslag"), "modelLine": .string(model),
@@ -158,6 +165,15 @@ final class EditorHelperParityTests: XCTestCase {
         let (_, another) = await start()
         XCTAssertNil(another.state)
         XCTAssertNotNil(another.error)
+    }
+
+    func testChangedSourceCannotBePartiallyAccepted() throws {
+        var value = try projection(.proposal)
+        var changed = configuration(true)
+        changed.discovery = CellConfigurationDiscovery(sourceCellEndpoint: "cell:///Other")
+        value["preview"] = .object(["kind": .string("proposal"), "json": .string(try sorted(changed))])
+        let state = try JSONDecoder().decode(EditorHelperState.self, from: JSONEncoder().encode(value))
+        XCTAssertNil(state.checkedSkeleton())
     }
 
     func testNoModelOpensButlerAndRefreshes() async throws {
