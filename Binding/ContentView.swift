@@ -8,7 +8,7 @@
 import SwiftUI
 import Combine
 import CellBase
-import CellApple
+@_spi(HAVENRuntime) import CellApple
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -476,14 +476,6 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
     }
 }
 
-nonisolated struct BindingStoredDemoStartEnvelope: Codable {
-    static let currentVersion = 1
-
-    let version: Int
-    var configuration: CellConfiguration
-    let origin: FullLibraryConfigurationOrigin
-}
-
 struct ContentView: View {
     private let incomingURLSceneID: UUID?
 
@@ -718,7 +710,7 @@ struct ContentView: View {
     )
 
     @StateObject private var viewModel = PortholeBindingViewModel()
-    @State private var legacyPortholeViewModel = PortholeViewModel()
+    @State private var legacyPortholeViewModel = PortholeViewModel(requesterIdentity: nil)
     @StateObject private var editorState = EditorState()
     /// HD-0696: Butler panel over the surface, reachable from every surface.
     @StateObject private var butlerPanel = BindingButlerPanelModel()
@@ -730,19 +722,10 @@ struct ContentView: View {
     private var edgeMenuBottomExpansionStyleRaw = EdgeMenuExpansionStyle.auto.rawValue
     @AppStorage("edgeMenus.showTitles")
     private var edgeMenuShowsTitles = true
-    @AppStorage("binding.demoStartConfigurationJSON")
-    private var demoStartConfigurationJSON = ""
     @State private var editorMode: EditorMode = .view
     @AppStorage("edgeMenus.hidden")
     private var menusHidden: Bool = false
     @State private var rotationAccumulator: Angle = .zero
-    @State private var didApplyStoredDemoStart = false
-    /// En lenke («Svar i HAVEN») har bedt om en flate. Da skal ikke oppstartens demo-start
-    /// legge seg over den etterpå (kaldstart 4.11 22:48Z: lenken kom, startflaten vant).
-    @State private var linkRequestedSurface = false
-    @State private var didRepairPersistedConferenceLauncher = false
-    @State private var didRepairPersistedConferencePortal = false
-    @State private var didRepairPersistedConferenceControlTower = false
     @State private var activeConfiguration: CellConfiguration?
     @State private var activeSourceBackedContext: EditorSourceBackedContext?
     @State private var presentingFullLibrary: Bool = false
@@ -764,6 +747,7 @@ struct ContentView: View {
     @State private var configurationLoadTask: Task<Void, Never>?
     @State private var configurationLoadCoordinator = BindingSerializedConfigurationLoadCoordinator()
     @State private var initialRuntimeBootstrapTask: Task<Void, Never>?
+    @State private var startupNavigationGeneration = UUID()
     @State private var conferenceNavigationStack: [CellConfiguration] = []
     @State private var hostingWindowNumber: Int?
     @State private var incomingURLConsumerID = UUID()
@@ -933,6 +917,8 @@ struct ContentView: View {
         }
         .onDisappear {
             runtimeRouteDeliveryActive = false
+            initialRuntimeBootstrapTask?.cancel()
+            initialRuntimeBootstrapTask = nil
             floatingPanelsController.closePanels()
             configurationLoadTask?.cancel()
             configurationLoadCoordinator.cancelAll()
@@ -1083,7 +1069,6 @@ struct ContentView: View {
                     )
                 },
                 onSetDemoStartConfiguration: { configuration, origin in
-                    storeDemoStartConfiguration(configuration, origin: origin)
                     editorMode = .view
                     queueConfigurationLoad(
                         configuration,
@@ -1163,12 +1148,6 @@ struct ContentView: View {
             )
             refreshDiagnosticsValidation()
             startInitialRuntimeBootstrapIfNeeded()
-        }
-        .task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            await MainActor.run {
-                ensureDefaultDemoStartVisibleIfNeeded(reason: "independent startup watchdog")
-            }
         }
         .task {
             await monitorPerspectiveDrivenMenus()
@@ -1838,8 +1817,6 @@ struct ContentView: View {
         if editorMode == .edit {
             editorMode = .view
         }
-        linkRequestedSurface = true
-        didApplyStoredDemoStart = true
         personalCopilotDestination = .extendEntity
         personalCopilotPhoneTab = BindingPersonalCopilotDestination.extendEntity.phoneTab
 #if os(macOS)
@@ -2266,59 +2243,71 @@ struct ContentView: View {
 
     @MainActor
     private func startInitialRuntimeBootstrapIfNeeded() {
-        guard initialRuntimeBootstrapTask == nil else { return }
-
+        guard initialRuntimeBootstrapTask == nil, activeConfiguration == nil else { return }
+        let generation = startupNavigationGeneration
+        drainPendingIncomingURLs()
         initialRuntimeBootstrapTask = Task { @MainActor in
-            applyStoredDemoStartConfigurationIfNeeded()
-            editorState.captureViewerSnapshot(
-                currentEditorSeedConfiguration(),
-                sourceBackedContext: currentEditorSeedSourceBackedContext(),
-                fallbackSkeleton: viewModel.currentSkeleton
-            )
-            refreshDiagnosticsValidation()
-            ensureDefaultDemoStartVisibleIfNeeded(reason: "post-bootstrap")
-
-            let startupConfiguration = activeConfiguration
-                ?? Self.effectiveDemoStartConfiguration(
-                    storedConfiguration: decodeStoredDemoStartConfiguration()?.configuration
-                )
-
-            if shouldLoadWithoutAuthenticatedRuntimeBootstrap(startupConfiguration) {
-                guard await BindingLocalCellRegistration.shared.ensureLocallyRegistered() else {
-                    loadErrorMessage = "Kunne ikke åpne startflaten fordi de lokale HAVEN-cellene ikke kunne valideres. Prøv igjen."
-                    return
-                }
-                await repairPersistedConferenceLauncherIfNeeded()
-                await repairPersistedConferencePortalIfNeeded()
-                await repairPersistedConferenceControlTowerIfNeeded()
-                diagnosticsStore.record(
-                    domain: "binding.demo",
-                    message: "Utsetter runtime-bootstrap til brukeren åpner en conference-flate som faktisk trenger identitet, resolver eller bridge."
-                )
-                return
-            }
-
+            await runtimeRouteQueue.waitForIdle()
+            guard startupSelectionIsCurrent(generation) else { return }
             let outcome = await BindingRuntimeBootstrap.requestAuthenticatedRuntime(retryAfterFailure: true)
-            guard outcome == .ready, !Task.isCancelled else {
+            guard startupSelectionIsCurrent(generation) else { return }
+            guard outcome == .ready else {
                 loadErrorMessage = outcome == .authenticationUnavailable
                     ? "Autentisering ble ikke fullført. Åpne flaten på nytt for å prøve igjen."
                     : "Kunne ikke validere HAVEN-runtime. Prøv igjen."
                 return
             }
-            await repairPersistedConferencePortalIfNeeded()
-            await repairPersistedConferenceControlTowerIfNeeded()
-            await viewModel.connectIfNeeded()
-            editorState.captureViewerSnapshot(
-                currentEditorSeedConfiguration(),
-                sourceBackedContext: currentEditorSeedSourceBackedContext(),
-                fallbackSkeleton: viewModel.currentSkeleton
-            )
-            refreshDiagnosticsValidation()
-
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                ensureDefaultDemoStartVisibleIfNeeded(reason: "bootstrap watchdog")
+            do {
+                guard let resolver = CellBase.defaultCellResolver as? CellResolver,
+                      let identity = await privateRequesterIdentity(),
+                      let porthole = try await resolver.cellAtEndpoint(
+                        endpoint: Self.portholeEndpoint, requester: identity
+                      ) as? OrchestratorCell else {
+                    throw StartupRestorationError.portholeUnavailable
+                }
+                let saved = try await porthole.savedStartupConfiguration(requester: identity)
+                await runtimeRouteQueue.waitForIdle()
+                guard let currentIdentity = await privateRequesterIdentity(),
+                      currentIdentity.referencesSameSigningIdentity(as: identity),
+                      (CellBase.defaultCellResolver as? CellResolver) === resolver,
+                      startupSelectionIsCurrent(generation) else { return }
+                let configuration = Self.effectiveDemoStartConfiguration(storedConfiguration: saved)
+                diagnosticsStore.record(domain: "binding.startup", message: "Åpner startflaten \(configuration.name).")
+                editorMode = .view
+                queueConfigurationLoad(
+                    configuration, navigationMode: .reset, provenance: .hostPrepared,
+                    startupPorthole: StartupPorthole(resolver: resolver, owner: identity, cell: porthole)
+                )
+            } catch {
+                await runtimeRouteQueue.waitForIdle()
+                guard startupSelectionIsCurrent(generation) else { return }
+                loadErrorMessage = "Kunne ikke lese den lagrede arbeidsflaten. Åpne HAVEN på nytt eller velg en flate i biblioteket."
+                diagnosticsStore.record(
+                    severity: .error, domain: "binding.startup",
+                    message: "Porthole kunne ikke gjenleses: \(type(of: error))."
+                )
             }
+        }
+    }
+
+    @MainActor
+    private func startupSelectionIsCurrent(_ generation: UUID) -> Bool {
+        !Task.isCancelled && startupNavigationGeneration == generation && activeConfiguration == nil
+    }
+
+    private enum StartupRestorationError: Error {
+        case portholeUnavailable
+    }
+
+    private struct StartupPorthole {
+        let resolver: CellResolver
+        let owner: Identity
+        let cell: OrchestratorCell
+
+        func canPublish(to currentOwner: Identity?) -> Bool {
+            guard let currentOwner else { return false }
+            return !Task.isCancelled && (CellBase.defaultCellResolver as? CellResolver) === resolver
+                && currentOwner.referencesSameSigningIdentity(as: owner)
         }
     }
 
@@ -4056,56 +4045,9 @@ struct ContentView: View {
         }
     }
 
-    nonisolated static func storedDemoStartEnvelope(
-        configuration: CellConfiguration,
-        origin: FullLibraryConfigurationOrigin
-    ) -> BindingStoredDemoStartEnvelope {
-        let safeOrigin: FullLibraryConfigurationOrigin
-        switch origin {
-        case .hostTrusted:
-            safeOrigin = .hostTrusted
-        case .catalog(let endpoint):
-            safeOrigin = .catalog(
-                endpoint: CellConfigurationEndpointRetargeting.redactedEndpointForDisplay(endpoint)
-            )
-        }
-        return BindingStoredDemoStartEnvelope(
-            version: BindingStoredDemoStartEnvelope.currentVersion,
-            configuration: CellConfigurationEndpointRetargeting.removingRuntimeCredentials(
-                from: configuration
-            ),
-            origin: safeOrigin
-        )
-    }
-
-    private func storeDemoStartConfiguration(
-        _ configuration: CellConfiguration,
-        origin: FullLibraryConfigurationOrigin = .hostTrusted
-    ) {
-        let envelope = Self.storedDemoStartEnvelope(
-            configuration: canonicalizeSkeletonReferencesIfNeeded(in: configuration),
-            origin: origin
-        )
-        do {
-            let data = try JSONEncoder().encode(envelope)
-            demoStartConfigurationJSON = String(decoding: data, as: UTF8.self)
-            didApplyStoredDemoStart = false
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Demo-start satt til \(envelope.configuration.name)"
-            )
-        } catch {
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Kunne ikke lagre demo-start: \(error)"
-            )
-        }
-    }
-
     @MainActor
     private func resetToConferenceDemoLauncher() {
-        let demoLauncher = Self.defaultDemoStartConfiguration()
-        storeDemoStartConfiguration(demoLauncher)
+        let demoLauncher = Self.conferenceDemoLauncherMenuSeedConfiguration()
         editorMode = .view
         presentingFullLibrary = false
         loadErrorMessage = nil
@@ -4119,133 +4061,6 @@ struct ContentView: View {
             navigationMode: .reset,
             provenance: .localTrusted
         )
-    }
-
-    private func decodeStoredDemoStartConfiguration() -> (
-        configuration: CellConfiguration,
-        provenance: ConfigurationProvenance
-    )? {
-        guard !demoStartConfigurationJSON.isEmpty,
-              let data = demoStartConfigurationJSON.data(using: .utf8) else {
-            return nil
-        }
-
-        var envelope: BindingStoredDemoStartEnvelope
-        if let decodedEnvelope = try? JSONDecoder().decode(
-            BindingStoredDemoStartEnvelope.self,
-            from: data
-        ), decodedEnvelope.version == BindingStoredDemoStartEnvelope.currentVersion {
-            envelope = Self.storedDemoStartEnvelope(
-                configuration: decodedEnvelope.configuration,
-                origin: decodedEnvelope.origin
-            )
-        } else if let legacyConfiguration = try? JSONDecoder().decode(
-            CellConfiguration.self,
-            from: data
-        ) {
-            let reconstructed: CellConfiguration
-            if legacyConfiguration.name == "Conference Sponsor Follow-up" {
-                reconstructed = ConfigurationCatalogCell.conferenceDemoLauncherWorkbenchConfiguration()
-            } else {
-                let compiledDefault = Self.defaultDemoStartConfiguration()
-                guard legacyConfiguration.name == compiledDefault.name else {
-                    demoStartConfigurationJSON = ""
-                    return nil
-                }
-                // A legacy payload carries no authenticated provenance. Its
-                // name may select a compiled host configuration, but none of
-                // its serialized references or initializer writes are kept.
-                reconstructed = compiledDefault
-            }
-            envelope = Self.storedDemoStartEnvelope(
-                configuration: reconstructed,
-                origin: .hostTrusted
-            )
-        } else {
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Kunne ikke lese en validert demo-start. Nullstiller lagret verdi."
-            )
-            demoStartConfigurationJSON = ""
-            return nil
-        }
-
-        if let updated = BindingConferenceConfigurationRepair.updatedConfigurationIfNeeded(
-            envelope.configuration
-        ) {
-            envelope = Self.storedDemoStartEnvelope(
-                configuration: updated,
-                origin: envelope.origin
-            )
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Oppgraderte lagret demo-start til nyeste conference-konfigurasjon."
-            )
-        }
-        if envelope.configuration.name == "Conference Sponsor Follow-up" {
-            envelope = Self.storedDemoStartEnvelope(
-                configuration: ConfigurationCatalogCell.conferenceDemoLauncherWorkbenchConfiguration(),
-                origin: .hostTrusted
-            )
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Erstatter lagret sponsor-start med Conference Demo Launcher, så demoen starter i samme faste rekkefølge som CellScaffold."
-            )
-        }
-        if let updatedData = try? JSONEncoder().encode(envelope) {
-            demoStartConfigurationJSON = String(decoding: updatedData, as: UTF8.self)
-        }
-
-        switch envelope.origin {
-        case .hostTrusted:
-            guard let reconstructed = Self.reconstructedHostOwnedDemoStartConfiguration(
-                matching: envelope.configuration
-            ) else {
-                diagnosticsStore.record(
-                    severity: .warning,
-                    domain: "binding.demo",
-                    message: "Avviste lagret lokal demo-start uten rekonstruerbar host-proveniens."
-                )
-                demoStartConfigurationJSON = ""
-                return nil
-            }
-            return (reconstructed, .localTrusted)
-        case .catalog:
-            // UserDefaults is not an authority store. A serialized catalog
-            // tag cannot recreate publisher trust; the configuration must
-            // pass the same untrusted-import boundary after restart.
-            guard CellConfigurationEndpointRetargeting.isSafeForUntrustedImport(
-                envelope.configuration
-            ) else {
-                diagnosticsStore.record(
-                    severity: .warning,
-                    domain: "binding.demo",
-                    message: "Avviste lagret remote demo-start uten gjenopprettbar publisher-proveniens."
-                )
-                demoStartConfigurationJSON = ""
-                return nil
-            }
-            return (envelope.configuration, .imported)
-        }
-    }
-
-    static func reconstructedHostOwnedDemoStartConfiguration(
-        matching configuration: CellConfiguration
-    ) -> CellConfiguration? {
-        let candidates = [
-            Self.defaultDemoStartConfiguration(),
-            Self.conferenceDemoLauncherMenuSeedConfiguration(),
-            Self.conferenceParticipantPortalMenuSeedConfiguration(),
-            Self.conferenceAdminMenuSeedConfiguration(),
-            Self.conferenceIdentityLinkMenuSeedConfiguration()
-        ]
-        return candidates.first { candidate in
-            let portableCandidate = Self.storedDemoStartEnvelope(
-                configuration: candidate,
-                origin: .hostTrusted
-            ).configuration
-            return Self.configurationsHaveEqualWireForm(configuration, portableCandidate)
-        }
     }
 
     nonisolated static func configurationsHaveEqualWireForm(
@@ -4347,92 +4162,6 @@ struct ContentView: View {
     }
 
     @MainActor
-    private func applyStoredDemoStartConfigurationIfNeeded() {
-        guard !didApplyStoredDemoStart, !linkRequestedSurface else { return }
-        didApplyStoredDemoStart = true
-        let decodedSelection = decodeStoredDemoStartConfiguration()
-        let storedConfiguration = Self.effectiveDemoStartConfiguration(
-            storedConfiguration: decodedSelection?.configuration
-        )
-        let effectiveProvenance: ConfigurationProvenance
-        if let decoded = decodedSelection,
-                  Self.shouldRefreshStoredDemoStartConfiguration(
-                    decoded.configuration,
-                    defaultConfiguration: storedConfiguration
-                  ) {
-            effectiveProvenance = .localTrusted
-            let envelope = Self.storedDemoStartEnvelope(
-                configuration: storedConfiguration,
-                origin: .hostTrusted
-            )
-            if let data = try? JSONEncoder().encode(envelope) {
-                demoStartConfigurationJSON = String(decoding: data, as: UTF8.self)
-            }
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Oppgraderte lagret demo-start til nyeste Co-Pilot-konfigurasjon."
-            )
-        } else if let decoded = decodedSelection {
-            effectiveProvenance = decoded.provenance
-        } else {
-            effectiveProvenance = .localTrusted
-            let envelope = Self.storedDemoStartEnvelope(
-                configuration: storedConfiguration,
-                origin: .hostTrusted
-            )
-            if let data = try? JSONEncoder().encode(envelope) {
-                demoStartConfigurationJSON = String(decoding: data, as: UTF8.self)
-            }
-            diagnosticsStore.record(
-                domain: "binding.demo",
-                message: "Ingen lagret demo-start funnet. Bruker Conference Demo Launcher som standard inntil demoen er ferdig."
-            )
-        }
-        diagnosticsStore.record(
-            domain: "binding.demo",
-            message: "Laster demo-start: \(storedConfiguration.name)"
-        )
-        editorMode = .view
-        presentImmediatePreviewIfNeeded(for: storedConfiguration)
-        queueConfigurationLoad(
-            storedConfiguration,
-            navigationMode: .reset,
-            provenance: effectiveProvenance
-        )
-    }
-
-    @MainActor
-    private func ensureDefaultDemoStartVisibleIfNeeded(reason: String) {
-        guard activeConfiguration == nil, !linkRequestedSurface else { return }
-        let decodedSelection = decodeStoredDemoStartConfiguration()
-        let storedConfiguration = Self.effectiveDemoStartConfiguration(
-            storedConfiguration: decodedSelection?.configuration
-        )
-        let effectiveProvenance: ConfigurationProvenance
-        if let decodedSelection,
-           Self.shouldRefreshStoredDemoStartConfiguration(
-            decodedSelection.configuration,
-            defaultConfiguration: storedConfiguration
-           ) {
-            effectiveProvenance = .localTrusted
-        } else {
-            effectiveProvenance = decodedSelection?.provenance ?? .localTrusted
-        }
-        diagnosticsStore.record(
-            severity: .warning,
-            domain: "binding.demo",
-            message: "Ingen aktiv konfig var synlig etter \(reason). Laster \(storedConfiguration.name) eksplisitt."
-        )
-        editorMode = .view
-        presentImmediatePreviewIfNeeded(for: storedConfiguration)
-        queueConfigurationLoad(
-            storedConfiguration,
-            navigationMode: .reset,
-            provenance: effectiveProvenance
-        )
-    }
-
-    @MainActor
     private func presentImmediatePreviewIfNeeded(for configuration: CellConfiguration) {
         guard shouldLoadWithoutAuthenticatedRuntimeBootstrap(configuration) else { return }
         activeConfiguration = configuration
@@ -4443,28 +4172,20 @@ struct ContentView: View {
     }
 
     static func effectiveDemoStartConfiguration(
-        storedConfiguration: CellConfiguration?
+        storedConfiguration: CellConfiguration?,
+        releaseCatalogGate: Bool = BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
+        directDistribution: Bool = BindingPersonalCopilotV1Policy.directDistributionEnabled
     ) -> CellConfiguration {
-        let defaultConfiguration = defaultDemoStartConfiguration()
-        guard let storedConfiguration else {
-            return defaultConfiguration
-        }
-
-        if shouldRefreshStoredDemoStartConfiguration(
-            storedConfiguration,
-            defaultConfiguration: defaultConfiguration
-        ) {
-            return defaultConfiguration
-        }
-
-        // En lagret konferanselauncher er den gamle standarden, ikke et valg,
-        // når konferansemenyene er av.
-        if !BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled,
-           storedConfiguration.name == conferenceDemoLauncherMenuSeedConfiguration().name,
-           defaultConfiguration.name != storedConfiguration.name {
-            return defaultConfiguration
-        }
-
+        guard let storedConfiguration, storedConfiguration.skeleton != nil,
+              !configurationsHaveEqualWireForm(
+                storedConfiguration, ConfigurationCatalogCell.arendalsukaCopilotMenuConfiguration()
+              ),
+              !configurationsHaveEqualWireForm(
+                storedConfiguration, conferenceDemoLauncherMenuSeedConfiguration()
+              ),
+              !releaseCatalogGate || BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(
+                storedConfiguration, directDistribution: directDistribution
+              ) else { return defaultDemoStartConfiguration() }
         return storedConfiguration
     }
 
@@ -4478,252 +4199,18 @@ struct ContentView: View {
     /// Neste omdoeping skal ikke kunne gjoere det igjen.
     static let personalCopilotChatHubEndpoint = "cell:///PersonalChatHub"
 
-    private static func isPersonalCopilotSurface(_ configuration: CellConfiguration) -> Bool {
-        configuration.cellReferences?.contains {
-            $0.label == "chatHub" && $0.endpoint == personalCopilotChatHubEndpoint
-        } ?? false
-    }
-
-    static func shouldRefreshStoredDemoStartConfiguration(
-        _ storedConfiguration: CellConfiguration,
-        defaultConfiguration: CellConfiguration = defaultDemoStartConfiguration()
-    ) -> Bool {
-        // Gjelder bare naar produktmodus faktisk serverer co-pilot-flaten.
-        // Conference-launcheren har ingen chatHub-referanse og skal ikke roeres.
-        guard isPersonalCopilotSurface(defaultConfiguration) else { return false }
-        return isPersonalCopilotSurface(storedConfiguration)
-    }
-
-    @MainActor
-    private func repairPersistedConferenceLauncherIfNeeded() async {
-        guard !didRepairPersistedConferenceLauncher else { return }
-        didRepairPersistedConferenceLauncher = true
-
-        guard let resolver = CellBase.defaultCellResolver as? CellResolver,
-              let identity = await startupRequesterIdentity(),
-              let porthole = try? await resolver.cellAtEndpoint(
-                endpoint: Self.portholeEndpoint,
-                requester: identity
-              ) as? OrchestratorCell
-        else {
-            return
-        }
-
-        let statusValue = try? await porthole.get(
-            keypath: "conferenceDemoLauncher.state.statusSummary",
-            requester: identity
-        )
-        let skeletonValue = try? await porthole.get(
-            keypath: "skeleton",
-            requester: identity
-        )
-        let skeletonText: String?
-        if case let .string(text)? = skeletonValue {
-            skeletonText = text
-        } else {
-            skeletonText = nil
-        }
-
-        let currentlyLooksLikeLauncher =
-            activeConfiguration?.name == "Conference Demo Launcher"
-            || skeletonText?.contains("Conference Demo Launcher") == true
-
-        // En lenke har bedt om en annen flate; da skal ikke reparasjonen legge launcheren over.
-        guard currentlyLooksLikeLauncher, !linkRequestedSurface else {
-            return
-        }
-
-        if let statusValue,
-           SkeletonBindingProbeSupport.failureDetail(from: statusValue) == nil {
-            return
-        }
-
-        diagnosticsStore.record(
-            severity: .warning,
-            domain: "binding.demo",
-            message: "Fant ustabil eller persisted Conference Demo Launcher i Porthole. Laster launcheren pa nytt med aktiv local requester."
-        )
-
-        let repairedConfiguration = Self.defaultDemoStartConfiguration()
-        let repairTask = queueConfigurationLoad(
-            repairedConfiguration,
-            navigationMode: .reset,
-            provenance: .localTrusted
-        )
-        await repairTask.value
-    }
-
-    @MainActor
-    private func repairPersistedConferencePortalIfNeeded() async {
-        guard !didRepairPersistedConferencePortal else { return }
-        didRepairPersistedConferencePortal = true
-
-        guard let resolver = CellBase.defaultCellResolver as? CellResolver,
-              let identity = await startupRequesterIdentity(),
-              let porthole = try? await resolver.cellAtEndpoint(
-                endpoint: Self.portholeEndpoint,
-                requester: identity
-              ) as? OrchestratorCell
-        else {
-            return
-        }
-
-        let titleValue = try? await porthole.get(
-            keypath: "conferenceParticipantShell.state.workspace.title",
-            requester: identity
-        )
-        let skeletonValue = try? await porthole.get(
-            keypath: "skeleton",
-            requester: identity
-        )
-        let skeletonText: String?
-        if case let .string(text)? = skeletonValue {
-            skeletonText = text
-        } else {
-            skeletonText = nil
-        }
-
-        let currentlyLooksLikeParticipantPortal =
-            titleValue == .string("Conference Participant Portal Dashboard")
-            || activeConfiguration?.name == "Conference Participant Portal Dashboard"
-            || skeletonText?.contains("Conference Participant Portal") == true
-
-        guard currentlyLooksLikeParticipantPortal else {
-            return
-        }
-
-        let nearbySummary = try? await porthole.get(
-            keypath: "nearbyRadar.state.summary",
-            requester: identity
-        )
-        let matchmakingSummary = try? await porthole.get(
-            keypath: "matchmakingSnapshot.state.statusSummary",
-            requester: identity
-        )
-        let discoveryStatus = try? await porthole.get(
-            keypath: "discoverySnapshot.state.statusSummary",
-            requester: identity
-        )
-        if let nearbySummary,
-           SkeletonBindingProbeSupport.failureDetail(from: nearbySummary) == nil,
-           let matchmakingSummary,
-           SkeletonBindingProbeSupport.failureDetail(from: matchmakingSummary) == nil,
-           let discoveryStatus,
-           SkeletonBindingProbeSupport.failureDetail(from: discoveryStatus) == nil {
-            return
-        }
-
-        diagnosticsStore.record(
-            severity: .warning,
-            domain: "binding.demo",
-            message: "Fant gammel eller ustabil persisted participant-portal i Porthole. Reparerer til ny conference-konfigurasjon med lokale matchmaking-, discovery- og nearby-snapshots."
-        )
-
-        let repairedConfiguration = ConfigurationCatalogCell.conferenceParticipantPortalWorkbenchConfiguration()
-        let repairTask = queueConfigurationLoad(
-            repairedConfiguration,
-            navigationMode: .reset,
-            provenance: .localTrusted
-        )
-        await repairTask.value
-    }
-
-    @MainActor
-    private func repairPersistedConferenceControlTowerIfNeeded() async {
-        guard !didRepairPersistedConferenceControlTower else { return }
-        didRepairPersistedConferenceControlTower = true
-
-        guard let resolver = CellBase.defaultCellResolver as? CellResolver,
-              let identity = await startupRequesterIdentity(),
-              let porthole = try? await resolver.cellAtEndpoint(
-                endpoint: Self.portholeEndpoint,
-                requester: identity
-              ) as? OrchestratorCell
-        else {
-            return
-        }
-
-        let titleValue = try? await porthole.get(
-            keypath: "conferenceAdminShell.state.workspace.title",
-            requester: identity
-        )
-        let skeletonValue = try? await porthole.get(
-            keypath: "skeleton",
-            requester: identity
-        )
-        let skeletonText: String?
-        if case let .string(text)? = skeletonValue {
-            skeletonText = text
-        } else {
-            skeletonText = nil
-        }
-
-        let currentlyLooksLikeControlTower =
-            titleValue == .string("Conference Control Tower")
-            || activeConfiguration?.name == "Conference Control Tower"
-            || skeletonText?.contains("Conference Control Tower") == true
-
-        guard currentlyLooksLikeControlTower else {
-            return
-        }
-
-        func hasReadableBindingValue(_ value: ValueType?) -> Bool {
-            guard let value else { return false }
-            if SkeletonBindingProbeSupport.failureDetail(from: value) != nil {
-                return false
-            }
-            if case let .string(text) = value {
-                return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            }
-            return true
-        }
-
-        let contentIntro = try? await porthole.get(
-            keypath: "conferenceAdminShell.state.content.intro",
-            requester: identity
-        )
-        let operationsIntro = try? await porthole.get(
-            keypath: "conferenceAdminShell.state.operations.intro",
-            requester: identity
-        )
-        let insightsSummary = try? await porthole.get(
-            keypath: "conferenceAdminShell.state.insights.dashboardSummary",
-            requester: identity
-        )
-
-        if hasReadableBindingValue(contentIntro),
-           hasReadableBindingValue(operationsIntro),
-           hasReadableBindingValue(insightsSummary) {
-            return
-        }
-
-        diagnosticsStore.record(
-            severity: .warning,
-            domain: "binding.demo",
-            message: "Fant gammel eller ustabil persisted control tower i Porthole. Reparerer til ny organizer-konfigurasjon."
-        )
-
-        let repairedConfiguration = ConfigurationCatalogCell.conferenceAdminWorkbenchConfiguration(
-            endpoint: "cell:///ConferenceAdminPreviewShell"
-        )
-        let repairTask = queueConfigurationLoad(
-            repairedConfiguration,
-            navigationMode: .reset,
-            provenance: .localTrusted
-        )
-        await repairTask.value
-    }
-
     @discardableResult
     @MainActor
     private func queueConfigurationLoad(
         _ configuration: CellConfiguration?,
         navigationMode: ConferenceNavigationMode = .automatic,
-        provenance: ConfigurationProvenance
+        provenance: ConfigurationProvenance,
+        startupPorthole: StartupPorthole? = nil
     ) -> Task<Void, Never> {
+        startupNavigationGeneration = UUID()
         prepareConferenceNavigation(for: configuration, mode: navigationMode)
         let task = configurationLoadCoordinator.enqueue {
-            await loadConfigurationForEditing(configuration, provenance: provenance)
+            await loadConfigurationForEditing(configuration, provenance: provenance, startupPorthole: startupPorthole)
         }
         configurationLoadTask = task
         return task
@@ -4786,29 +4273,15 @@ struct ContentView: View {
 
     @MainActor
     private func enqueueIncomingURL(_ lease: BindingIncomingURLLease) {
-        let accepted = runtimeRouteQueue.enqueue { execution in
-            await processIncomingURL(lease.event.url, execution: execution)
+        BindingIncomingURLBridge.enqueue(lease, consumerID: incomingURLConsumerID, on: runtimeRouteQueue) { url, execution in
+            await processIncomingURL(url, execution: execution)
         } completion: { outcome in
-            if outcome == .completed {
-                BindingIncomingURLBridge.acknowledge(
-                    lease,
-                    consumerID: incomingURLConsumerID
-                )
-            } else {
-                BindingIncomingURLBridge.release(
-                    lease,
-                    consumerID: incomingURLConsumerID
-                )
+            if outcome == .timedOut {
+                loadErrorMessage = "Åpningslenken tok for lang tid. Åpne lenken på nytt for å prøve igjen."
             }
             if runtimeRouteDeliveryActive {
                 drainPendingIncomingURLs()
             }
-        }
-        if !accepted {
-            BindingIncomingURLBridge.release(
-                lease,
-                consumerID: incomingURLConsumerID
-            )
         }
     }
 
@@ -5159,7 +4632,7 @@ struct ContentView: View {
         switch hook {
         case .openLauncher:
             await awaitConferenceAutomationConfiguration(
-                Self.defaultDemoStartConfiguration(),
+                Self.conferenceDemoLauncherMenuSeedConfiguration(),
                 navigationMode: .reset
             )
         case .openParticipantPortal:
@@ -5815,9 +5288,11 @@ struct ContentView: View {
     @MainActor
     private func loadConfigurationForEditing(
         _ configuration: CellConfiguration?,
-        provenance: ConfigurationProvenance
+        provenance: ConfigurationProvenance,
+        startupPorthole: StartupPorthole? = nil
     ) async {
         guard var configuration else { return }
+        if let startupPorthole, !startupPorthole.canPublish(to: await privateRequesterIdentity()) { return }
 #if DEBUG
         if configuration.name == WP8ArticleMenu.title {
             guard !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
@@ -5868,7 +5343,7 @@ struct ContentView: View {
         }
         guard !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled
                 || !provenance.isUntrustedImport else {
-            loadErrorMessage = "Importerte konfigurasjoner er ikke tilgjengelige i Arendalsuka-utgaven."
+            loadErrorMessage = "Importerte konfigurasjoner er ikke tilgjengelige i denne utgaven av HAVEN."
             diagnosticsStore.record(
                 severity: .warning,
                 domain: "binding.app-store-scope",
@@ -5938,7 +5413,8 @@ struct ContentView: View {
             let didLoad = await loadConfigurationIntoPorthole(
                 configurationToLoad,
                 requestID: requestID,
-                allowConferencePreviewFallback: false
+                allowConferencePreviewFallback: false,
+                startupPorthole: startupPorthole
             )
             guard didLoad else { return }
             refreshDiagnosticsValidation()
@@ -6120,7 +5596,8 @@ struct ContentView: View {
         let didLoad = await loadConfigurationIntoPorthole(
             loadConfiguration,
             requestID: requestID,
-            allowConferencePreviewFallback: conferencePreviewFixtureFallbackEnabled
+            allowConferencePreviewFallback: startupPorthole == nil && conferencePreviewFixtureFallbackEnabled,
+            startupPorthole: startupPorthole
         )
         guard didLoad else { return }
         diagnosticsStore.record(
@@ -6226,13 +5703,22 @@ struct ContentView: View {
     private func loadConfigurationIntoPorthole(
         _ configuration: CellConfiguration,
         requestID: UUID,
-        allowConferencePreviewFallback: Bool = false
+        allowConferencePreviewFallback: Bool = false,
+        startupPorthole: StartupPorthole? = nil
     ) async -> Bool {
         let unauthenticatedConferenceLoad = shouldLoadWithoutAuthenticatedRuntimeBootstrap(configuration)
-        guard let resolver = CellBase.defaultCellResolver as? CellResolver,
-              let portholeIdentity = await (unauthenticatedConferenceLoad ? startupRequesterIdentity() : privateRequesterIdentity()),
-              let porthole = try? await resolver.cellAtEndpoint(endpoint: Self.portholeEndpoint, requester: portholeIdentity) as? OrchestratorCell
-        else {
+        let resolvedPorthole: (OrchestratorCell, Identity)?
+        if let startupPorthole {
+            guard startupPorthole.canPublish(to: await privateRequesterIdentity()) else { return false }
+            resolvedPorthole = (startupPorthole.cell, startupPorthole.owner)
+        } else if let resolver = CellBase.defaultCellResolver as? CellResolver,
+                  let identity = await (unauthenticatedConferenceLoad ? startupRequesterIdentity() : privateRequesterIdentity()),
+                  let cell = try? await resolver.cellAtEndpoint(endpoint: Self.portholeEndpoint, requester: identity) as? OrchestratorCell {
+            resolvedPorthole = (cell, identity)
+        } else {
+            resolvedPorthole = nil
+        }
+        guard let (porthole, portholeIdentity) = resolvedPorthole else {
             let message = "Kunne ikke laste \(configuration.name): Porthole-runtime er ikke tilgjengelig."
             diagnosticsStore.record(
                 severity: .error,
@@ -6263,6 +5749,7 @@ struct ContentView: View {
         viewModel.currentSkeleton = loadingPlaceholderSkeleton(for: configuration)
 
         do {
+            if let startupPorthole, !startupPorthole.canPublish(to: await privateRequesterIdentity()) { return false }
             try await loadConfigurationIntoPortholeWithTimeout(
                 configuration,
                 on: porthole,
@@ -6308,6 +5795,7 @@ struct ContentView: View {
             return false
         }
 
+        if let startupPorthole, !startupPorthole.canPublish(to: await privateRequesterIdentity()) { return false }
         guard !Task.isCancelled, activeLoadingRequestID == requestID else { return false }
         // Publish a fresh binding for this load only. A default model would reopen
         // the ambient vault after the library had switched to the owner identity.
@@ -6482,41 +5970,41 @@ struct ContentView: View {
 
     private func waitForReadableBindingRoots(
         _ probes: [SkeletonBindingProbeSupport.RootProbe],
-        on porthole: Meddle,
+        on porthole: OrchestratorCell,
         requester: Identity,
         configurationName: String,
         requestID: UUID
     ) async -> RootBindingAvailability {
-        let maxAttempts = 5
-        let retryDelayNanoseconds: UInt64 = 300_000_000
         let perProbeTimeoutNanoseconds: UInt64 = 900_000_000
-        var failures: [SkeletonBindingProbeSupport.RootProbe: String] = [:]
-
-        for attempt in 1...maxAttempts {
-            guard !Task.isCancelled else {
-                return .failed(failures)
-            }
-
-            failures = await readBindingProbeFailures(
-                probes,
-                on: porthole,
-                requester: requester,
-                timeoutNanoseconds: perProbeTimeoutNanoseconds
-            )
-
-            if failures.isEmpty {
-                return .ready(attempts: attempt)
-            }
-
-            if attempt < maxAttempts {
-                updateLoadingStatus(
-                    "Venter på preview-state for \(configurationName)… (\(attempt)/\(maxAttempts))",
-                    requestID: requestID
-                )
-                try? await Task.sleep(nanoseconds: retryDelayNanoseconds)
-            }
+        let (events, updates) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let observation = try? await porthole.flow(requester: requester).sink(
+            receiveCompletion: { _ in updates.finish() },
+            receiveValue: { _ in updates.yield(()) }
+        )
+        let deadline = Task {
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            updates.finish()
         }
-
+        defer {
+            deadline.cancel()
+            observation?.cancel()
+            updates.finish()
+        }
+        var failures = await readBindingProbeFailures(
+            probes, on: porthole, requester: requester, timeoutNanoseconds: perProbeTimeoutNanoseconds
+        )
+        guard !failures.isEmpty else { return .ready(attempts: 1) }
+        guard observation != nil else { return .failed(failures) }
+        updateLoadingStatus("Venter på preview-state for \(configurationName)…", requestID: requestID)
+        var attempts = 1
+        for await _ in events {
+            guard !Task.isCancelled else { break }
+            attempts += 1
+            failures = await readBindingProbeFailures(
+                probes, on: porthole, requester: requester, timeoutNanoseconds: perProbeTimeoutNanoseconds
+            )
+            if failures.isEmpty { return .ready(attempts: attempts) }
+        }
         return .failed(failures)
     }
 
@@ -8396,12 +7884,6 @@ struct ContentView: View {
     }
 
     static func defaultDemoStartConfiguration() -> CellConfiguration {
-        if BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled {
-            return ConfigurationCatalogCell.arendalsukaCopilotMenuConfiguration()
-        }
-        if BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled {
-            return conferenceDemoLauncherMenuSeedConfiguration()
-        }
         return BindingPersonalCopilotDestination.inviteChat.configuration
     }
 

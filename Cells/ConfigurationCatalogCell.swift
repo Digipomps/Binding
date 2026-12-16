@@ -112,6 +112,7 @@ enum BindingPersonalCopilotV1Policy {
     nonisolated static let arendalsukaProductionEndpoint = "cell://haven.digipomps.org/ArendalsukaParticipantProgram"
     nonisolated static let releaseAllowedConfigurationNames: Set<String> = [
         "co-pilot",
+        "butler chat",
         "arendalsuka participant program",
         "vault / ideas"
     ]
@@ -440,7 +441,7 @@ enum BindingPersonalCopilotV1Policy {
     }
 
     nonisolated static func unavailableMessage(for configurationName: String) -> String {
-        "\(configurationName) er ikke del av den smale Arendalsuka-utgaven av HAVEN."
+        "\(configurationName) er ikke tilgjengelig i denne utgaven av HAVEN."
     }
 
     nonisolated static func referencedEndpoints(in configuration: CellConfiguration) -> [String] {
@@ -468,7 +469,7 @@ enum BindingPersonalCopilotV1Policy {
     ) -> Bool {
         let allowedEndpointNames: Set<String>
         switch normalizedName {
-        case "co-pilot":
+        case "co-pilot", "butler chat":
             allowedEndpointNames = ["personalchathub", "perspective"]
         case "arendalsuka participant program":
             allowedEndpointNames = ["arendalsukaparticipantprogram"]

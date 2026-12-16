@@ -70,15 +70,13 @@ enum BindingIncomingURLBridge {
         return true
     }
 
-    /// Production delivery retries bounded-queue backpressure before emitting
-    /// a query-free failure notification that the app can show to the user.
+    /// A full queue reports the failure to the target window so the user can reopen the link.
     @MainActor
     static func submit(
         url: URL,
         targetWindowNumber: Int? = nil,
         targetSceneID: UUID? = nil,
-        notificationCenter: NotificationCenter = .default,
-        retryDelays: [Duration] = [.milliseconds(150), .milliseconds(500), .seconds(1)]
+        notificationCenter: NotificationCenter = .default
     ) {
         guard !post(
             url: url,
@@ -87,29 +85,15 @@ enum BindingIncomingURLBridge {
             notificationCenter: notificationCenter
         ) else { return }
 
-        Task { @MainActor in
-            for delay in retryDelays {
-                try? await Task.sleep(for: delay)
-                guard !Task.isCancelled else { return }
-                if post(
-                    url: url,
-                    targetWindowNumber: targetWindowNumber,
-                    targetSceneID: targetSceneID,
-                    notificationCenter: notificationCenter
-                ) {
-                    return
-                }
-            }
-            notificationCenter.post(
-                name: deliveryFailureNotificationName,
-                object: nil,
-                userInfo: [deliveryFailureKey: BindingIncomingURLDeliveryFailure(
-                    reason: "incoming_url_queue_full",
-                    targetWindowNumber: targetWindowNumber,
-                    targetSceneID: targetSceneID
-                )]
-            )
-        }
+        notificationCenter.post(
+            name: deliveryFailureNotificationName,
+            object: nil,
+            userInfo: [deliveryFailureKey: BindingIncomingURLDeliveryFailure(
+                reason: "incoming_url_queue_full",
+                targetWindowNumber: targetWindowNumber,
+                targetSceneID: targetSceneID
+            )]
+        )
     }
 
     nonisolated static func event(from notification: Notification) -> BindingIncomingURLEvent? {
@@ -221,6 +205,29 @@ enum BindingIncomingURLBridge {
               record.consumerID == consumerID,
               record.token == lease.token else { return }
         leasesByEventID.removeValue(forKey: lease.event.id)
+    }
+
+    @MainActor
+    static func enqueue(
+        _ lease: BindingIncomingURLLease,
+        consumerID: UUID,
+        on queue: BindingRuntimeRouteQueue,
+        operation: @escaping @MainActor (URL, BindingRuntimeRouteExecution) async -> Void,
+        completion: @escaping @MainActor (BindingRuntimeRouteQueue.Outcome) -> Void
+    ) {
+        let accepted = queue.enqueue { execution in
+            await operation(lease.event.url, execution)
+        } completion: { outcome in
+            switch outcome {
+            case .completed, .timedOut:
+                // Timeout ends this delivery. The user can open the link again.
+                acknowledge(lease, consumerID: consumerID)
+            case .cancelled:
+                release(lease, consumerID: consumerID)
+            }
+            completion(outcome)
+        }
+        if !accepted { release(lease, consumerID: consumerID) }
     }
 
     @MainActor

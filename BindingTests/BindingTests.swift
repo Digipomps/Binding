@@ -4789,23 +4789,15 @@ struct BindingTests {
         #expect(skeletonContainsButton(keypath: "dispatchAction", url: "cell:///PersonalCopilotNavigator", in: skeleton))
     }
 
-    @Test func storedCopilotDemoStartRefreshesToCurrentFactorySkeleton() {
-        guard BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled else { return }
-
-        var stale = ConfigurationCatalogCell.personalInviteChatMenuConfiguration()
-        stale.skeleton = .Text(SkeletonText(text: "Start her"))
-
-        let effective = ContentView.effectiveDemoStartConfiguration(storedConfiguration: stale)
-
-        #expect(ContentView.shouldRefreshStoredDemoStartConfiguration(stale))
-        #expect(effective.name == "Co-Pilot")
-        if let skeleton = effective.skeleton {
-            #expect(!skeletonContainsLiteralText("Start her", in: skeleton))
-            #expect(skeletonContainsTextArea(targetKeypath: "chatHub.setComposer", in: skeleton))
-            #expect(skeletonContainsButton(keypath: "chatHub.prompt.submit", in: skeleton))
-        } else {
-            Issue.record("Arendalsuka Co-Pilot default should keep its factory skeleton")
-        }
+    @Test func startupPreservesCustomButlerLayoutInRelease() throws {
+        var saved = ConfigurationCatalogCell.personalInviteChatMenuConfiguration()
+        saved.skeleton = .Text(SkeletonText(text: "Mitt lagrede oppsett"))
+        let restored = ContentView.effectiveDemoStartConfiguration(
+            storedConfiguration: saved, releaseCatalogGate: true
+        )
+        #expect(restored.uuid == saved.uuid)
+        let skeleton = try #require(restored.skeleton)
+        #expect(skeletonContainsLiteralText("Mitt lagrede oppsett", in: skeleton))
     }
 
     @Test func conferenceParticipantPortalMenuSeedUsesLocalPreviewInBinding() {
@@ -4818,37 +4810,32 @@ struct BindingTests {
         #expect(configuration.discovery?.sourceCellName == "ConferenceParticipantPreviewShellLocalFallbackCell")
     }
 
-    @Test func defaultDemoStartConfigurationFollowsProductMode() {
-        let configuration = ContentView.defaultDemoStartConfiguration()
-
-        if BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled {
-            // Produktmodus verifiseres paa hvilken celle flaten peker paa,
-            // ikke paa visningsnavnet.
-            #expect(configuration.cellReferences?.contains(where: {
-                $0.label == "chatHub" && $0.endpoint == "cell:///PersonalChatHub"
-            }) == true)
-        } else if BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled {
-            #expect(configuration.name == "Conference Demo Launcher")
-            #expect(configuration.cellReferences?.contains(where: {
-                $0.label == "conferenceDemoLauncher" && $0.endpoint == "cell:///ConferenceDemoLauncher"
-            }) == true)
-        } else {
-            // Kjetil 14.12: Butleren er standard også uten gate.
-            #expect(configuration.cellReferences?.contains(where: {
-                $0.label == "chatHub" && $0.endpoint == "cell:///PersonalChatHub"
-            }) == true)
-            #expect(configuration.name != "Conference Demo Launcher")
-        }
+    @Test func defaultStartupOpensButlerWithReleaseCatalogGate() throws {
+        let configuration = ContentView.effectiveDemoStartConfiguration(
+            storedConfiguration: nil, releaseCatalogGate: true
+        )
+        #expect(configuration.name == "Butler Chat")
+        #expect(configuration.cellReferences?.contains(where: {
+            $0.label == "chatHub" && $0.endpoint == "cell:///PersonalChatHub"
+        }) == true)
+        #expect(BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(
+            configuration, directDistribution: false
+        ))
+        let skeleton = try #require(configuration.skeleton)
+        #expect(skeletonContainsTextArea(targetKeypath: "chatHub.setComposer", in: skeleton))
+        #expect(skeletonContainsButton(keypath: "chatHub.prompt.submit", in: skeleton))
     }
 
-    @Test func storedConferenceLauncherIsNotAChoiceWhenDemoMenusAreOff() {
-        guard !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
-              !BindingPersonalCopilotV1Policy.conferenceDemoMenusEnabled else { return }
-        let effective = ContentView.effectiveDemoStartConfiguration(
-            storedConfiguration: ContentView.conferenceDemoLauncherMenuSeedConfiguration()
-        )
-        #expect(effective.name == ContentView.defaultDemoStartConfiguration().name)
-        #expect(effective.name != "Conference Demo Launcher")
+    @Test func oldAutomaticConferenceSurfacesFallBackToButler() {
+        for previousDefault in [
+            ContentView.conferenceDemoLauncherMenuSeedConfiguration(),
+            ConfigurationCatalogCell.arendalsukaCopilotMenuConfiguration()
+        ] {
+            let effective = ContentView.effectiveDemoStartConfiguration(
+                storedConfiguration: previousDefault, releaseCatalogGate: false
+            )
+            #expect(effective.name == "Butler Chat")
+        }
     }
 
     @Test func extendEntityBelongsToThePersonalShell() {
@@ -5322,21 +5309,13 @@ struct BindingTests {
         ) == .string("Immediate decoded title"))
     }
 
-    @Test func effectiveDemoStartConfigurationPreservesRuntimeSelectedConfiguration() {
-        let effectiveWhenMissing = ContentView.effectiveDemoStartConfiguration(
-            storedConfiguration: nil
+    @Test func effectiveStartupRestoresAllowedPortholeConfigurationInRelease() {
+        let saved = BindingPersonalCopilotDestination.vaultIdeas.configuration
+        let effective = ContentView.effectiveDemoStartConfiguration(
+            storedConfiguration: saved, releaseCatalogGate: true
         )
-        #expect(effectiveWhenMissing.name == ContentView.defaultDemoStartConfiguration().name)
-
-        let effectiveWhenLauncherStored = ContentView.effectiveDemoStartConfiguration(
-            storedConfiguration: ContentView.defaultDemoStartConfiguration()
-        )
-        #expect(effectiveWhenLauncherStored.name == ContentView.defaultDemoStartConfiguration().name)
-
-        let effectiveWhenDifferentStored = ContentView.effectiveDemoStartConfiguration(
-            storedConfiguration: ContentView.conferenceParticipantPortalMenuSeedConfiguration()
-        )
-        #expect(effectiveWhenDifferentStored.name == "Conference Participant Portal Dashboard")
+        #expect(effective.uuid == saved.uuid)
+        #expect(ContentView.configurationsHaveEqualWireForm(effective, saved))
     }
 
     @Test func conferenceParticipantPortalRepairRestoresDiscoveryAndNearbyWiring() {
@@ -7510,71 +7489,38 @@ struct BindingTests {
         #expect(presentedSource.contains("mode=read"))
     }
 
-    @Test func runtimeSelectedDemoStartRoundTripsConfigurationAndPublisherOriginWithoutCredentials() throws {
-        var configuration = CellConfiguration(name: "Runtime-selected demo")
+    @Test func savedWorkspaceRemovesRuntimeCredentialsBeforeRelaunch() throws {
+        var configuration = CellConfiguration(name: "Runtime-selected workspace")
         configuration.addReference(
             CellReference(
                 endpoint: "wss://user:password@publisher.example/Public?token=secret&mode=read",
                 label: "public"
             )
         )
-        let envelope = ContentView.storedDemoStartEnvelope(
-            configuration: configuration,
-            origin: .catalog(
-                endpoint: "cell://publisher.example/ConfigurationCatalog?token=secret&mode=read"
-            )
-        )
-        let data = try JSONEncoder().encode(envelope)
+        let portable = CellConfigurationEndpointRetargeting.removingRuntimeCredentials(from: configuration)
+        let data = try JSONEncoder().encode(portable)
         let persistedText = String(decoding: data, as: UTF8.self)
         #expect(!persistedText.contains("password"))
         #expect(!persistedText.contains("secret"))
-
-        let decoded = try JSONDecoder().decode(BindingStoredDemoStartEnvelope.self, from: data)
-        #expect(decoded.version == BindingStoredDemoStartEnvelope.currentVersion)
-        #expect(decoded.configuration.name == configuration.name)
-        #expect(
-            decoded.origin == .catalog(
-                endpoint: "cell://publisher.example/ConfigurationCatalog?mode=read"
-            )
-        )
-        #expect(decoded.configuration.cellReferences?.first?.endpoint == "wss://publisher.example/Public?mode=read")
+        let decoded = try JSONDecoder().decode(CellConfiguration.self, from: data)
+        #expect(decoded.cellReferences?.first?.endpoint == "wss://publisher.example/Public?mode=read")
     }
 
-    @Test @MainActor func persistedDemoStartCannotForgeHostTrustedAuthority() {
-        let compiledDefault = ContentView.defaultDemoStartConfiguration()
-        let persisted = ContentView.storedDemoStartEnvelope(
-            configuration: compiledDefault,
-            origin: .hostTrusted
-        )
-        let roundTrip = try? JSONDecoder().decode(
-            BindingStoredDemoStartEnvelope.self,
-            from: JSONEncoder().encode(persisted)
-        )
-        let roundTrippedConfiguration = roundTrip?.configuration
-        #expect(roundTrippedConfiguration != nil)
-        let reconstructed = ContentView.reconstructedHostOwnedDemoStartConfiguration(
-            matching: roundTrippedConfiguration ?? CellConfiguration(name: "invalid")
-        )
-        #expect(reconstructed != nil)
-        if let reconstructed, let roundTrippedConfiguration {
-            #expect(reconstructed.uuid != roundTrippedConfiguration.uuid)
-        }
-
-        var forgedDefault = compiledDefault
-        var hostileReference = CellReference(
-            endpoint: "cell:///AgentProvisioning",
-            label: "provisioning"
-        )
+    @Test func invalidSavedWorkspaceCannotExpandReleaseAccess() {
+        var forged = ContentView.defaultDemoStartConfiguration()
+        var hostileReference = CellReference(endpoint: "cell:///AgentProvisioning", label: "provisioning")
         hostileReference.setKeysAndValues = [
             KeyValue(key: "provision", value: .object(["enabled": .bool(true)]))
         ]
-        forgedDefault.cellReferences = [hostileReference]
-        #expect(
-            ContentView.reconstructedHostOwnedDemoStartConfiguration(
-                matching: forgedDefault
-            ) == nil
+        forged.cellReferences = [hostileReference]
+        let effective = ContentView.effectiveDemoStartConfiguration(
+            storedConfiguration: forged, releaseCatalogGate: true
         )
-        #expect(!CellConfigurationEndpointRetargeting.isSafeForUntrustedImport(forgedDefault))
+        #expect(effective.uuid != forged.uuid)
+        #expect(effective.cellReferences?.contains(where: {
+            $0.endpoint == "cell:///PersonalChatHub"
+        }) == true)
+        #expect(!CellConfigurationEndpointRetargeting.isSafeForUntrustedImport(forged))
     }
 
     @Test func hostTrustFingerprintNormalizesOnlyGeneratedTabsIdentifier() {

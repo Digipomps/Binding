@@ -173,11 +173,8 @@ struct DeepLinkDeliveryTests {
         BindingIncomingURLBridge.submit(
             url: url,
             targetSceneID: targetSceneID,
-            notificationCenter: center,
-            retryDelays: []
+            notificationCenter: center
         )
-        await Task.yield()
-        await Task.yield()
 
         let failure = try #require(recorder.failure())
         #expect(failure.reason == "incoming_url_queue_full")
@@ -325,6 +322,7 @@ struct DeepLinkDeliveryTests {
         let queue = BindingRuntimeRouteQueue(operationTimeout: .milliseconds(20))
         let coordinator = BindingSerializedConfigurationLoadCoordinator()
         var loadObservedCancellation = false
+        var retainedLoad: Task<Void, Never>?
 
         queue.enqueue { _ in
             let load = coordinator.enqueue {
@@ -334,6 +332,7 @@ struct DeepLinkDeliveryTests {
                     loadObservedCancellation = true
                 }
             }
+            retainedLoad = load
             await withTaskCancellationHandler {
                 await load.value
             } onCancel: {
@@ -342,11 +341,48 @@ struct DeepLinkDeliveryTests {
         }
 
         await queue.waitForIdle()
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
-        while !loadObservedCancellation && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5))
-        }
+        #expect(retainedLoad != nil)
+        await retainedLoad?.value
         #expect(loadObservedCancellation)
+    }
+
+    @Test func timedOutIncomingURLAllowsTheNextPendingDelivery() async throws {
+        let queue = BindingRuntimeRouteQueue(operationTimeout: .milliseconds(100))
+        let gate = CancellationIgnoringRouteGate()
+        let center = NotificationCenter()
+        let consumer = UUID()
+        let scene = UUID()
+        let first = try #require(URL(string: "haven://surface/first"))
+        let second = try #require(URL(string: "haven://surface/second"))
+        defer {
+            BindingIncomingURLBridge.releaseAll(consumerID: consumer)
+            BindingIncomingURLBridge.discardTargetedPending(targetWindowNumber: nil, targetSceneID: scene)
+        }
+        var started: [URL] = []
+        var finished: [BindingRuntimeRouteQueue.Outcome] = []
+        func drain() {
+            guard queue.canStartImmediately,
+                  let lease = BindingIncomingURLBridge.leaseNextPending(
+                    consumerID: consumer, hostingWindowNumber: nil, hostingSceneID: scene
+                  ) else { return }
+            BindingIncomingURLBridge.enqueue(lease, consumerID: consumer, on: queue) { url, _ in
+                started.append(url)
+                if url == first {
+                    #expect(BindingIncomingURLBridge.post(url: second, targetSceneID: scene, notificationCenter: center))
+                    drain()
+                    await gate.wait()
+                }
+            } completion: { outcome in
+                finished.append(outcome)
+                drain()
+            }
+        }
+        #expect(BindingIncomingURLBridge.post(url: first, targetSceneID: scene, notificationCenter: center))
+        drain()
+        await queue.waitForIdle()
+        await gate.open()
+        #expect(started == [first, second])
+        #expect(finished == [.timedOut, .completed])
     }
 
     @Test func lifecycleCancellationReleasesLeasesAndRestartsWithOneWorker() async throws {

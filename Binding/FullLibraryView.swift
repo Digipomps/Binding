@@ -761,7 +761,7 @@ struct FullLibraryView: View {
 
     @ViewBuilder
     private var demoStartButton: some View {
-        Button("Start demo her") {
+        Button("Bruk som startflate") {
             guard let selected = model.selectedResult,
                   selected.componentItem == nil else { return }
             dismissKeyboard()
