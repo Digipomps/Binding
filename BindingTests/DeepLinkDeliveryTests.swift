@@ -395,9 +395,9 @@ struct DeepLinkDeliveryTests {
         let url = try #require(URL(string: "haven://open?schema=haven.surface-launch.v1&surfaceID=published&intent=view"))
         let inherited = ContentView.defaultDemoStartConfiguration()
         var saved = inherited
-        saved.uuid = UUID()
+        saved.uuid = UUID().uuidString
         var published = inherited
-        published.uuid = UUID()
+        published.uuid = UUID().uuidString
         if !allowsLinkedSurface {
             published.name = "Published surface outside the Release catalog"
         }
