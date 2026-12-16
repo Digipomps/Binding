@@ -21,11 +21,12 @@ final class SkeletonEditorFloatingPanelsController {
     func setEditing(
         _ isEditing: Bool,
         editorState: EditorState,
-        componentsPanelRootView: AnyView? = nil
+        componentsPanelRootView: AnyView? = nil,
+        toolsPanelRootView: AnyView
     ) {
 #if os(macOS)
         if isEditing {
-            showPanels(editorState: editorState, componentsPanelRootView: componentsPanelRootView)
+            showPanels(editorState: editorState, componentsPanelRootView: componentsPanelRootView, tools: toolsPanelRootView)
         } else {
             hidePanels()
         }
@@ -44,13 +45,13 @@ final class SkeletonEditorFloatingPanelsController {
     }
 
 #if os(macOS)
-    private func showPanels(editorState: EditorState, componentsPanelRootView: AnyView?) {
+    private func showPanels(editorState: EditorState, componentsPanelRootView: AnyView?, tools: AnyView) {
         if let componentsPanelRootView {
             let components = ensureComponentsPanel(rootView: componentsPanelRootView)
             components.orderFrontRegardless()
         }
         let elements = ensureElementsPanel(editorState: editorState)
-        let modifiers = ensureModifiersPanel(editorState: editorState)
+        let modifiers = ensureModifiersPanel(tools: tools)
         elements.orderFrontRegardless()
         modifiers.orderFrontRegardless()
     }
@@ -92,15 +93,16 @@ final class SkeletonEditorFloatingPanelsController {
         return panel
     }
 
-    private func ensureModifiersPanel(editorState: EditorState) -> NSPanel {
+    private func ensureModifiersPanel(tools: AnyView) -> NSPanel {
         if let modifiersPanel {
+            updatePanel(modifiersPanel, rootView: tools)
             return modifiersPanel
         }
         let panel = makePanel(
-            title: "Modifiers",
+            title: "Verktøy",
             autosaveName: "SkeletonEditor.ModifiersPanel",
             size: NSSize(width: 380, height: 560),
-            rootView: AnyView(SkeletonModifierInspectorPanel(editorState: editorState)),
+            rootView: tools,
             preferredSide: .right
         )
         modifiersPanel = panel

@@ -8,13 +8,42 @@ This page documents the in-app editor used to modify a loaded `CellConfiguration
 
 ## UI layout
 - The mode switch (`view` / `edit`) remains in the main window (`ContentView`).
-- On macOS, editor tools are shown as two floating `NSPanel` windows:
+- On macOS, editor tools are shown as three floating `NSPanel` windows:
   - `Elements` panel
-  - `Inspector` panel (parameters + modifiers)
+  - `Components` panel
+  - `Verktøy` panel (Inspektør, JSON, Hjelper)
 - The floating panels are moveable, resizable, and can be positioned outside the main window.
 - Panel frame positions are autosaved:
   - `SkeletonEditor.ElementsPanel`
   - `SkeletonEditor.ModifiersPanel`
+
+## Hjelper (WP5 branch, pending app verification)
+
+The native editor owns the working copy and undo stack. The client in
+`Binding/SkeletonEditor/EditorHelper.swift` opens an isolated document in
+`cell:///SkeletonEditor` on the configured catalog bridge. A remote source must
+match a configured catalog. With a local source the client needs one unambiguous
+catalog. Opening Hjelper sends the credential-stripped configuration to that
+editor cell. Only asking or adjusting requests a model call.
+
+- Serialize the selection with `SkeletonEditPath(indices:)` (e.g. `root.1`).
+  The local selection description omits the root prefix for non-root nodes.
+- Read `editor.state` after mutations. The state describes the focused document,
+  which may be a different window's. Check document ID, local revision and
+  proposal ID before accepting. Show the proposal separately and verify the
+  accepted canonical JSON matches the preview. Keep local source metadata and
+  references. Replace the skeleton once so native Undo restores the entire edit.
+  Changes outside the skeleton need a different editor path.
+- The existing Agreement and source write checks still govern access. Butler
+  model choice uses `chatHub.onboarding.start` on the same bridge. Setup flows
+  that switch Butler scripts must continue in Butler.
+
+`BindingTests/EditorHelperParityTests.swift` uses simulated cell projections
+and macOS window captures of the panel at 380 and 360 points. Export the
+attachments from the result bundle and pass the PDD directory, tested Binding
+SHA and `--attachments` directory to `Scripts/editor_helper_comparison.py`.
+This is a panel comparison. A signed-in bridge round trip, real model call and
+iOS rendering need separate evidence.
 
 ## Elements panel
 - Shows a linearized tree of skeleton nodes.
