@@ -1384,6 +1384,14 @@ struct ContentView: View {
         }
         .padding(.top, personalCopilotShellTopPadding)
         .background(personalCopilotShellBackground)
+#if os(macOS)
+        // Den delte visningen tegner sitt eget verktøylinjefelt øverst i detaljkolonnen,
+        // under HAVENs egen toppmeny (topChrome i safeAreaInset). Det hvite feltet dekket
+        // toppen av flaten og inspektøren. Kjetil 16.12: «Kanten i toppen går over øverste
+        // element i flaten og kan ikke dras ned. Fiks det.» (HD-0717)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .scrollEdgeEffectHidden(true, for: .top)
+#endif
     }
 
     private var personalCopilotSidebar: some View {
