@@ -1,9 +1,7 @@
 import SwiftUI
 import Combine
 import CellBase
-#if DEBUG && os(macOS)
 import CellApple
-#endif
 
 enum BindingDiagnosticSeverity: String, Hashable {
     case info
@@ -666,8 +664,11 @@ struct BindingDiagnosticsPanel: View {
                 )
             }
 
-#if DEBUG && os(macOS)
-            BindingBridgeCheck()
+#if os(macOS)
+            if BindingPersonalCopilotV1Policy.bridgeDiagnosticsEnabled {
+                BindingBridgeCheck()
+                BridgeIdentitySection()
+            }
 #endif
 
             diagnosticChip(
@@ -814,7 +815,7 @@ struct BindingDiagnosticsPanel: View {
     }
 }
 
-#if DEBUG && os(macOS)
+#if os(macOS)
 /// Status notifications are synchronous and can arrive off the main actor.
 /// Watch the entire route: the resolver may already hold a connected bridge,
 /// and BridgeBase.uuid becomes the cell's UUID after description discovery.
@@ -852,6 +853,11 @@ private nonisolated enum BindingBridgeCheckFailure: String, Error {
     case connectionChanged = "En transporthendelse avbrøt kontrollen på identitetsruten."
     case invalidDescriptor = "Agenten returnerte en ugyldig identitetsbeskrivelse."
     case changedDescriptor = "Agentens identitet endret seg mellom lesingene."
+}
+
+/// AP4(a): the surface's key is not the owner key the agent reports.
+private nonisolated struct BindingBridgeCheckKeyMismatch: Error, CustomStringConvertible {
+    let description: String
 }
 
 @MainActor
@@ -898,6 +904,17 @@ private struct BindingBridgeCheck: View {
                 }
                 defer { NotificationCenter.default.removeObserver(token) }
                 try Task.checkCancellation()
+                stage = "Sammenligner nøkkelen med agentens paring"
+                status = stage
+                let requesterKey = ToolLinkSigner.publicKey(of: requester)
+                let links = BindingToolLinkController()
+                if let requesterKey { await links.refresh(ownerKey: requesterKey, timeout: 5) }
+                if let mismatch = BridgeIdentitySnapshot.operatorMismatch(
+                    requesterKey: requesterKey, agentOwnerKey: links.ownerKeyReportedByAgent()
+                ) {
+                    throw BindingBridgeCheckKeyMismatch(description: mismatch)
+                }
+                try Task.checkCancellation()
                 stage = "Åpner broen og inngår leseavtale"
                 status = stage
                 let emit = try await RemoteEndpointAccessSupport.resolveEmit(
@@ -934,12 +951,12 @@ private struct BindingBridgeCheck: View {
                     try events.checkAfterAdmission()
                 }
                 try Task.checkCancellation()
-                finish(id, "Tre lesinger godkjent med flatens requester på samme bro, med 60 sekunders pause og null observerte brudd.", .info)
+                finish(id, "Tre lesinger godkjent med flatens requester på samme bro, med 60 sekunders pause og null observerte brudd. Nøkkelen er den agenten er paret med.", .info)
             } catch {
                 guard !Task.isCancelled else { return }
                 // Name the error itself, not only its type: «Failure» told the owner nothing (HD-0527).
                 var reason = (error as? BindingBridgeCheckFailure)?.rawValue ?? String(describing: error)
-                if let cause = await Self.pairingCause(for: checkedRequester) {
+                if !(error is BindingBridgeCheckKeyMismatch), let cause = await Self.pairingCause(for: checkedRequester) {
                     reason += " " + cause
                 }
                 guard !Task.isCancelled else { return }
@@ -971,6 +988,60 @@ private struct BindingBridgeCheck: View {
         status = message
         BindingRuntimeDiagnostics.shared.record(severity: severity, domain: "BridgeCell", message: message)
         runID = nil
+    }
+}
+#endif
+
+#if os(macOS)
+/// HD-0527 AP0: the identities the bridge involves, read-only. Read once when the panel opens
+/// and again when the owner presses «Les på nytt»; no timer. The Face ID vault is read only when
+/// it is already the default vault (after Face ID), so this never prompts.
+@MainActor
+private struct BridgeIdentitySection: View {
+    @EnvironmentObject private var porthole: PortholeViewModel
+    @State private var snapshot: BridgeIdentitySnapshot?
+    @State private var readID = UUID()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Identiteter").font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Button("Les på nytt") { readID = UUID() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            if let snapshot {
+                ForEach(snapshot.rows, id: \.title) { row in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(row.title).foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(row.value).textSelection(.enabled)
+                    }
+                    .font(.caption)
+                }
+            } else {
+                Text("Leser identitetene …").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: readID) {
+            let surface = await porthole.executionRequesterIdentity()
+            let defaultVault = CellBase.defaultIdentityVault
+            let unlocked: IdentityVaultProtocol? = defaultVault is BindingStartupIdentityVault ? nil : defaultVault
+            let links = BindingToolLinkController()
+            if let surface, let key = ToolLinkSigner.publicKey(of: surface) {
+                await links.refresh(ownerKey: key, timeout: 5)
+            }
+            let collected = await BridgeIdentitySnapshot.collect(
+                startupVault: BindingStartupIdentityVault.shared,
+                unlockedFaceIDVault: unlocked,
+                pairingFileUUID: BindingToolLinkController.bridgeOperatorUUID(),
+                ownerKeyAtAgent: links.ownerKeyReportedByAgent(),
+                surfaceRequester: surface
+            )
+            guard !Task.isCancelled else { return }
+            snapshot = collected
+        }
     }
 }
 #endif

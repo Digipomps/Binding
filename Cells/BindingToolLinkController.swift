@@ -452,6 +452,11 @@ nonisolated final class BindingToolLinkController: @unchecked Sendable {
         locked { agentPairing }
     }
 
+    /// Eiernøkkelen agenten selv rapporterte ved siste henting (offentlig, base64url), eller nil.
+    func ownerKeyReportedByAgent() -> String? {
+        locked { ownerKeyAtAgent }
+    }
+
     // MARK: - Radene flaten viser (kalles med låsen holdt)
 
     /// Kortet «HAVEN Agent på denne maskinen». Er agenten paret med en annen identitet,

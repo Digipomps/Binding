@@ -321,6 +321,39 @@ enum BindingPersonalCopilotV1Policy {
         #endif
     }
 
+    /// HD-0527 AP2: pairing with HAVEN Agent («Par agenten med denne HAVEN-en», AgentEnrollment)
+    /// and the bridge diagnostics. On in the owner's Debug build and in the Developer ID build
+    /// (HAVENDirectDistribution), and with the workbench opt-in; never in the App Store build,
+    /// and only on macOS where the agent runs.
+    nonisolated static var agentPairingEnabled: Bool {
+        #if DEBUG
+        let debugBuild = true
+        #else
+        let debugBuild = false
+        #endif
+        #if os(macOS)
+        let macOS = true
+        #else
+        let macOS = false
+        #endif
+        return agentPairingEnabled(
+            debugBuild: debugBuild,
+            macOS: macOS,
+            directDistribution: directDistributionEnabled,
+            workbenchOptIn: agentSetupWorkbenchEnabled
+        )
+    }
+
+    nonisolated static func agentPairingEnabled(
+        debugBuild: Bool, macOS: Bool, directDistribution: Bool, workbenchOptIn: Bool
+    ) -> Bool {
+        guard macOS else { return false }
+        return debugBuild || directDistribution || workbenchOptIn
+    }
+
+    /// Feilsøking with the identities (AP0) and «Kontroller singelbroen» follows pairing.
+    nonisolated static var bridgeDiagnosticsEnabled: Bool { agentPairingEnabled }
+
     nonisolated private static func isTruthyFlag(_ value: String?) -> Bool {
         guard let value else { return false }
         let normalized = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

@@ -2218,6 +2218,18 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+            } else if BindingPersonalCopilotV1Policy.bridgeDiagnosticsEnabled {
+                // HD-0527 AP2: the Developer ID build has no editor menu, but the owner must reach
+                // the identities and the bridge check. A labelled button, not an unnamed icon.
+                Button {
+                    diagnosticsStore.panelVisible.toggle()
+                } label: {
+                    personalCopilotChromeLabel("Feilsøking", systemImage: diagnosticsStore.panelVisible ? "ladybug.fill" : "ladybug")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Feilsøking")
+                .help("Vis identitetene og kontroller broen til HAVEN Agent")
             }
         }
         .padding(usesCompactEditorChrome ? 10 : 12)
