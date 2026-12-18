@@ -344,6 +344,42 @@ enum BindingPersonalCopilotV1Policy {
         )
     }
 
+    nonisolated static var isDebugBuild: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    /// Butler-paritet (Kjetil 18.12.2026): Debug og Developer ID henter Butleren
+    /// («Co-Pilot Chat») fra samme katalog som web. App Store-utgaven er en egen
+    /// avgjørelse og beholder den innebygde flaten.
+    nonisolated static var webButlerEnabled: Bool {
+        webButlerEnabled(debugBuild: isDebugBuild, directDistribution: directDistributionEnabled)
+    }
+
+    nonisolated static func webButlerEnabled(debugBuild: Bool, directDistribution: Bool) -> Bool {
+        debugBuild || directDistribution
+    }
+
+    nonisolated static let webButlerConfigurationName = "co-pilot chat"
+
+    /// Web-Butleren komponerer mange celler, så den har ingen fast endepunktliste
+    /// slik de innebygde flatene har. Kravet er at kilden er PersonalChatHub og at
+    /// alle endepunkter er lokale eller på en godkjent HAVEN-vert.
+    nonisolated static func isWebButlerShape(_ configuration: CellConfiguration) -> Bool {
+        guard normalizedConfigurationName(configuration.name) == webButlerConfigurationName,
+              let source = configuration.discovery?.sourceCellEndpoint,
+              let components = URLComponents(string: source),
+              components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                .split(separator: "/").last.map({ $0.lowercased() }) == "personalchathub"
+        else {
+            return false
+        }
+        return declaredEndpoints(in: configuration).allSatisfy(isApprovedEndpoint)
+    }
+
     nonisolated static func agentPairingEnabled(
         debugBuild: Bool, macOS: Bool, directDistribution: Bool, workbenchOptIn: Bool
     ) -> Bool {
@@ -441,6 +477,9 @@ enum BindingPersonalCopilotV1Policy {
         directDistribution: Bool
     ) -> Bool {
         let normalizedName = normalizedConfigurationName(configuration.name)
+        if directDistribution, normalizedName == webButlerConfigurationName {
+            return isWebButlerShape(configuration)
+        }
         if directDistribution, directDistributionAllowedConfigurationNames.contains(normalizedName) {
             return declaredEndpoints(in: configuration).allSatisfy(isApprovedEndpoint)
                 && endpointsMatchReleaseSurface(configuration, normalizedName: normalizedName)

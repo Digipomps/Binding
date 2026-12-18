@@ -1795,6 +1795,13 @@ struct ContentView: View {
     private func selectPersonalCopilotDestination(_ destination: BindingPersonalCopilotDestination) {
         personalCopilotDestination = destination
         personalCopilotPhoneTab = destination.phoneTab
+        if destination == .inviteChat, BindingPersonalCopilotV1Policy.webButlerEnabled {
+            guard !BindingWebButlerSource.isWebButler(activeConfiguration) else { return }
+            Task { @MainActor in
+                await openWebButlerSurface()
+            }
+            return
+        }
         guard activeConfiguration?.name != destination.title else { return }
         queueConfigurationLoad(
             destination.configuration,
@@ -1927,15 +1934,128 @@ struct ContentView: View {
 
     private func toggleButlerPanel() {
         withAnimation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.2)) {
-            butlerPanel.toggle(
-                configuration: butlerChatConfiguration,
-                context: contextualCopilotHelpPayload()
+            if BindingPersonalCopilotV1Policy.webButlerEnabled {
+                butlerPanel.toggle(
+                    loader: { await loadWebButlerForPanel() },
+                    context: contextualCopilotHelpPayload()
+                )
+            } else {
+                butlerPanel.toggle(
+                    configuration: butlerChatConfiguration,
+                    context: contextualCopilotHelpPayload()
+                )
+            }
+        }
+    }
+
+    /// Hentet web-Butler med katalogen den kom fra.
+    private struct FetchedWebButler {
+        let configuration: CellConfiguration
+        let origin: CatalogOrigin
+    }
+
+    /// Henter «Co-Pilot Chat» fra samme katalog som web. Ingen innebygd reserve:
+    /// feiler hentingen, får brukeren årsaken.
+    @MainActor
+    private func fetchWebButlerConfiguration() async -> Result<FetchedWebButler, BindingWebButlerSource.Failure> {
+        let endpoint = BindingWebButlerSource.catalogEndpoint()
+        guard let resolver = CellBase.defaultCellResolver as? CellResolver,
+              let requester = await privateRequesterIdentity() else {
+            return .failure(.runtimeUnavailable)
+        }
+        guard let origin = catalogOrigin(from: endpoint) else {
+            return .failure(.catalogUnavailable(endpoint: endpoint, reason: "adressen er ikke en ekstern katalog."))
+        }
+        let value: ValueType
+        do {
+            value = try await RemoteEndpointAccessSupport.readValue(
+                endpoint: endpoint,
+                keypath: "configurations",
+                resolver: resolver,
+                requester: requester,
+                accessLabel: "binding.webButler.catalog"
             )
+        } catch {
+            let reason = RemoteEndpointAccessSupport.isAuthorizationDenied(error)
+                ? "katalogen avviste forespørselen (\(type(of: error)))."
+                : "\(error.localizedDescription)"
+            diagnosticsStore.record(
+                severity: .error, domain: "binding.webButler",
+                message: "Katalogen \(endpoint) svarte ikke: \(String(describing: error))."
+            )
+            return .failure(.catalogUnavailable(endpoint: endpoint, reason: reason))
+        }
+        let candidates = CellConfigurationPayloadSupport.decodeConfigurations(from: value)
+        guard let selected = BindingWebButlerSource.select(from: candidates) else {
+            return .failure(.missingInCatalog(endpoint: endpoint))
+        }
+        return .success(FetchedWebButler(configuration: selected, origin: origin))
+    }
+
+    @MainActor
+    private func loadWebButlerForPanel() async -> Result<CellConfiguration, BindingWebButlerSource.Failure> {
+        let fetched: FetchedWebButler
+        switch await fetchWebButlerConfiguration() {
+        case let .failure(failure):
+            return .failure(failure)
+        case let .success(value):
+            fetched = value
+        }
+        guard let resolver = CellBase.defaultCellResolver as? CellResolver,
+              let normalized = normalizeConfigurationForResolver(
+                fetched.configuration,
+                provenance: .remoteOwnerPublished(fetched.origin),
+                resolver: resolver
+              ) else {
+            return .failure(.rejected(reason: "konfigurasjonen bryter vertsgrensen for appen."))
+        }
+        guard !BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled
+                || BindingPersonalCopilotV1Policy.isAllowedInPersonalCopilotV1(normalized) else {
+            return .failure(.rejected(
+                reason: BindingPersonalCopilotV1Policy.unavailableMessage(for: normalized.name)
+            ))
+        }
+        return .success(normalized)
+    }
+
+    /// Åpner web-Butleren som hovedflate. Returnerer om den ble lastet.
+    @MainActor
+    @discardableResult
+    private func openWebButlerSurface() async -> Bool {
+        if editorMode == .edit && editorState.isDirty {
+            loadErrorMessage = "Lagre eller forkast editor-draften før HAVEN åpner Butleren."
+            return false
+        }
+        if editorMode == .edit {
+            editorMode = .view
+        }
+        personalCopilotDestination = .inviteChat
+        personalCopilotPhoneTab = .chat
+        switch await fetchWebButlerConfiguration() {
+        case let .success(fetched):
+            let task = queueConfigurationLoad(
+                fetched.configuration,
+                navigationMode: .reset,
+                provenance: .remoteOwnerPublished(fetched.origin)
+            )
+            await task.value
+            return BindingWebButlerSource.isWebButler(activeConfiguration)
+        case let .failure(failure):
+            loadErrorMessage = failure.message
+            diagnosticsStore.record(severity: .error, domain: "binding.webButler", message: failure.message)
+            return false
         }
     }
 
     private func openContextualCopilotHelp() {
         let payload = contextualCopilotHelpPayload()
+        if BindingPersonalCopilotV1Policy.webButlerEnabled {
+            Task { @MainActor in
+                guard await openWebButlerSurface() else { return }
+                await stageContextualCopilotHelp(payload)
+            }
+            return
+        }
         openCopilotChatSurfaceForHelp()
         Task { @MainActor in
             await stageContextualCopilotHelp(payload)
@@ -2034,7 +2154,7 @@ struct ContentView: View {
 
         do {
             guard let chat = try await resolver.cellAtEndpoint(
-                endpoint: "cell:///PersonalChatHub",
+                endpoint: BindingWebButlerSource.chatHubEndpoint(in: activeConfiguration),
                 requester: requester
             ) as? Meddle else {
                 throw NSError(
@@ -2283,13 +2403,33 @@ struct ContentView: View {
                       currentIdentity.referencesSameSigningIdentity(as: identity),
                       (CellBase.defaultCellResolver as? CellResolver) === resolver,
                       startupSelectionIsCurrent() else { return }
-                let configuration = Self.effectiveDemoStartConfiguration(storedConfiguration: saved)
-                diagnosticsStore.record(domain: "binding.startup", message: "Åpner startflaten \(configuration.name).")
-                editorMode = .view
-                queueConfigurationLoad(
-                    configuration, navigationMode: .reset, provenance: .hostPrepared,
-                    startupPorthole: StartupPorthole(resolver: resolver, owner: identity, cell: porthole)
-                )
+                let startupPorthole = StartupPorthole(resolver: resolver, owner: identity, cell: porthole)
+                switch Self.startupChoice(storedConfiguration: saved) {
+                case let .configuration(configuration):
+                    diagnosticsStore.record(domain: "binding.startup", message: "Åpner startflaten \(configuration.name).")
+                    editorMode = .view
+                    queueConfigurationLoad(
+                        configuration, navigationMode: .reset, provenance: .hostPrepared,
+                        startupPorthole: startupPorthole
+                    )
+                case .webButler:
+                    diagnosticsStore.record(domain: "binding.startup", message: "Åpner Butler fra katalogen.")
+                    editorMode = .view
+                    personalCopilotDestination = .inviteChat
+                    let fetched = await fetchWebButlerConfiguration()
+                    guard startupSelectionIsCurrent() else { return }
+                    switch fetched {
+                    case let .success(butler):
+                        queueConfigurationLoad(
+                            butler.configuration, navigationMode: .reset,
+                            provenance: .remoteOwnerPublished(butler.origin),
+                            startupPorthole: startupPorthole
+                        )
+                    case let .failure(failure):
+                        loadErrorMessage = failure.message
+                        diagnosticsStore.record(severity: .error, domain: "binding.startup", message: failure.message)
+                    }
+                }
             } catch {
                 await configurationLoadCoordinator.waitForStartupNavigation(routes: runtimeRouteQueue)
                 guard startupSelectionIsCurrent() else { return }
@@ -4181,6 +4321,36 @@ struct ContentView: View {
             viewModel.currentSkeleton = skeleton
         }
         viewModel.cellReferences = configuration.cellReferences ?? []
+    }
+
+    enum StartupChoice {
+        case configuration(CellConfiguration)
+        case webButler
+    }
+
+    /// Developer ID og Debug starter på det som er lagret i Porthole, ellers på
+    /// web-Butleren fra katalogen. En lagret innebygd Butler-kopi eller den gamle
+    /// Arendalsuka-flaten erstattes av web-Butleren. App Store-utgaven er uendret.
+    static func startupChoice(
+        storedConfiguration: CellConfiguration?,
+        releaseCatalogGate: Bool = BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled,
+        directDistribution: Bool = BindingPersonalCopilotV1Policy.directDistributionEnabled,
+        webButler: Bool = BindingPersonalCopilotV1Policy.webButlerEnabled
+    ) -> StartupChoice {
+        let effective = effectiveDemoStartConfiguration(
+            storedConfiguration: storedConfiguration,
+            releaseCatalogGate: releaseCatalogGate,
+            directDistribution: directDistribution
+        )
+        guard webButler else { return .configuration(effective) }
+        if let storedConfiguration,
+           configurationsHaveEqualWireForm(effective, storedConfiguration),
+           !configurationsHaveEqualWireForm(
+            storedConfiguration, ConfigurationCatalogCell.personalInviteChatMenuConfiguration()
+           ) {
+            return .configuration(storedConfiguration)
+        }
+        return .webButler
     }
 
     static func effectiveDemoStartConfiguration(

@@ -85,6 +85,7 @@ final class BindingButlerPanelModel: ObservableObject {
     @Published private(set) var skeleton: SkeletonElement?
     @Published private(set) var contextLine = ""
     private var loadedConfigurationName: String?
+    private var chatHubEndpoint = BindingWebButlerSource.localChatHubEndpoint
     private var loadTask: Task<Void, Never>?
 
     var isOpen: Bool { state != .closed }
@@ -110,6 +111,39 @@ final class BindingButlerPanelModel: ObservableObject {
         loadTask?.cancel()
         loadTask = Task { [weak self] in
             await self?.load(configuration: configuration, context: context)
+        }
+    }
+
+    /// Butler-paritet: konfigurasjonen hentes fra samme katalog som web når
+    /// panelet åpnes. Feiler hentingen, viser panelet årsaken.
+    func toggle(
+        loader: @escaping @MainActor () async -> Result<CellConfiguration, BindingWebButlerSource.Failure>,
+        context: Object
+    ) {
+        if isOpen {
+            close()
+            return
+        }
+        contextLine = BindingButlerAccess.contextLine(from: context)
+        if portholeViewModel != nil, skeleton != nil,
+           loadedConfigurationName == BindingWebButlerSource.configurationName {
+            state = .ready
+            loadTask = Task { [weak self] in
+                await self?.stageContext(context)
+            }
+            return
+        }
+        state = .loading
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            let result = await loader()
+            guard let self, !Task.isCancelled, self.state == .loading else { return }
+            switch result {
+            case let .success(configuration):
+                await self.load(configuration: configuration, context: context)
+            case let .failure(failure):
+                self.fail(failure.message)
+            }
         }
     }
 
@@ -151,6 +185,7 @@ final class BindingButlerPanelModel: ObservableObject {
             )
             skeleton = configuration.skeleton
             loadedConfigurationName = configuration.name
+            chatHubEndpoint = BindingWebButlerSource.chatHubEndpoint(in: configuration)
             state = .ready
         } catch {
             fail("Butleren kunne ikke åpnes: \(error.localizedDescription)")
@@ -164,7 +199,7 @@ final class BindingButlerPanelModel: ObservableObject {
         guard let resolver = CellBase.defaultCellResolver as? CellResolver,
               let requester = await Self.requester(),
               let chat = try? await resolver.cellAtEndpoint(
-                endpoint: "cell:///PersonalChatHub",
+                endpoint: chatHubEndpoint,
                 requester: requester
               ) as? Meddle else {
             return
