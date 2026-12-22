@@ -1292,7 +1292,7 @@ struct FullLibraryView: View {
                 .font(.subheadline.weight(.semibold))
             ForEach(Array(items.prefix(8).enumerated()), id: \.offset) { _, configuration in
                 HStack {
-                    Text(configuration.name)
+                    Text(configuration.menuName())
                         .font(.caption)
                     Spacer()
                     Button("Legg til") {
@@ -2551,7 +2551,7 @@ final class FullLibraryViewModel: ObservableObject {
             let configuration = ConfigurationPresentationSupport.viewportSafeConfiguration(decodedConfiguration)
             guard !isEmitterConfiguration(configuration) else { return nil }
 
-            let displayName = object["displayName"]?.stringValueOrNil ?? configuration.name
+            let displayName = configuration.localizedName() ?? object["displayName"]?.stringValueOrNil ?? configuration.name
             let summary = object["summary"]?.stringValueOrNil ?? (configuration.description ?? "")
             let sourceRef = object["sourceCellEndpoint"]?.stringValueOrNil ?? ""
             let categoryPath = object["categoryPath"]?.stringListValue ?? []
@@ -2566,6 +2566,7 @@ final class FullLibraryViewModel: ObservableObject {
 
             let corpus = [
                 displayName,
+                configuration.name,
                 summary,
                 sourceRef,
                 purpose,
@@ -2696,10 +2697,11 @@ final class FullLibraryViewModel: ObservableObject {
         let results = candidates.compactMap { configuration, sourceRef, seedBadges -> SearchResult? in
             let configuration = ConfigurationPresentationSupport.viewportSafeConfiguration(configuration)
             let discovery = configuration.discovery
-            let displayName = configuration.name
+            let displayName = configuration.menuName()
             let summary = configuration.description ?? discovery?.purposeDescription ?? ""
             let corpus = [
                 displayName,
+                configuration.name,
                 summary,
                 discovery?.purpose ?? "",
                 discovery?.interests.joined(separator: " ") ?? "",
@@ -2955,7 +2957,7 @@ final class FullLibraryViewModel: ObservableObject {
                 )
 
                 let id = object["configurationId"]?.stringValueOrNil ?? UUID().uuidString
-                let displayName = object["displayName"]?.stringValueOrNil ?? configuration.name
+                let displayName = configuration.localizedName() ?? object["displayName"]?.stringValueOrNil ?? configuration.name
                 let summary = object["summary"]?.stringValueOrNil ?? ""
                 let insertionModes = object["supportedInsertionModes"]?.stringListValue ?? []
                 let supportedTargetKinds = object["supportedTargetKinds"]?.stringListValue ?? []

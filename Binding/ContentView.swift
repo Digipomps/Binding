@@ -259,7 +259,7 @@ enum BindingPersonalCopilotPhoneTab: String, CaseIterable, Identifiable {
         case .chat:
             return "Chat"
         case .vault:
-            return "Vault"
+            return ConfigurationCatalogCell.vaultDisplayName()
         case .profile:
             return "Profile"
         }
@@ -302,7 +302,9 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
     case palazzoConcierge = "Palazzo Concierge"
 
     var id: String { rawValue }
+    /// Stable identifier, compared with `CellConfiguration.name`. Show `displayTitle` to people.
     var title: String { rawValue }
+    var displayTitle: String { configuration.localizedName() ?? title }
 
     private var releaseConfigurationName: String? {
         switch self {
@@ -1380,7 +1382,7 @@ struct ContentView: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(iconTint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(destination.title)
+                    Text(destination.displayTitle)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.primary)
                     Text(destination.configuration.description ?? "")
@@ -1521,7 +1523,8 @@ struct ContentView: View {
         guard let skeleton = configuration.skeleton else {
             return true
         }
-        if skeletonHasLeadingStaticTitle(configuration.name, in: skeleton) {
+        if skeletonHasLeadingStaticTitle(configuration.name, in: skeleton)
+            || skeletonHasLeadingStaticTitle(configuration.menuName(), in: skeleton) {
             return false
         }
         return true
@@ -1611,7 +1614,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(configuration.name)
+                    Text(configuration.menuName())
                         .font(.system(size: 22, weight: .medium))
                         .foregroundStyle(Color(bindingHex: BindingPersonalCopilotDesignSystem.textPrimary) ?? .primary)
                     Text(configuration.discovery?.purposeDescription ?? configuration.description ?? "")
@@ -2005,7 +2008,7 @@ struct ContentView: View {
                     Button {
                         selectPersonalCopilotDestination(destination)
                     } label: {
-                        Label(destination.title, systemImage: destination.systemImage)
+                        Label(destination.displayTitle, systemImage: destination.systemImage)
                     }
                 }
             } label: {
@@ -3088,7 +3091,7 @@ struct ContentView: View {
                 Text("Aktiv flate")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text(activeConfiguration?.name ?? "Porthole")
+                Text(activeConfiguration?.menuName() ?? "Porthole")
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
             }
@@ -3270,7 +3273,7 @@ struct ContentView: View {
                     Text("Ingen tilgjengelige flater")
                 } else {
                     ForEach(Array(configurations.prefix(EdgeMenu.presentationLimit - 1)), id: \.uuid) { configuration in
-                        Button(configuration.name) {
+                        Button(configuration.menuName()) {
                             queueConfigurationLoad(configuration, provenance: .localTrusted)
                         }
                     }
@@ -3538,7 +3541,7 @@ struct ContentView: View {
                                 Image(systemName: configuration.skeletonIconName)
                                     .font(.headline)
                                     .foregroundStyle(Color.accentColor)
-                                Text(configuration.name)
+                                Text(configuration.menuName())
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .multilineTextAlignment(.leading)
@@ -5630,7 +5633,7 @@ struct ContentView: View {
         guard let previous = conferenceNavigationStack.last else {
             return "Back"
         }
-        return "Tilbake til \(previous.name)"
+        return "Tilbake til \(previous.menuName())"
     }
 
     private var diagnosticConfiguration: CellConfiguration? {
@@ -5672,7 +5675,7 @@ struct ContentView: View {
         let requestID = UUID()
         activeLoadingRequestID = requestID
         isLoadingConfiguration = true
-        updateLoadingStatus("Laster \(configuration.name)…", requestID: requestID)
+        updateLoadingStatus("Laster \(configuration.menuName())…", requestID: requestID)
         defer {
             if activeLoadingRequestID == requestID {
                 isLoadingConfiguration = false
@@ -5737,7 +5740,7 @@ struct ContentView: View {
                 _ = reportRuntimeRegistrationFailure(configurationName: sanitizedConfiguration.name)
                 return
             }
-            updateLoadingStatus("Laster lokal konfigurasjon for \(sanitizedConfiguration.name)…", requestID: requestID)
+            updateLoadingStatus("Laster lokal konfigurasjon for \(sanitizedConfiguration.menuName())…", requestID: requestID)
             let startupRequester = await startupRequesterIdentity()
             let localRequester: Identity?
             if let startupRequester {
@@ -5792,7 +5795,7 @@ struct ContentView: View {
             }
         }
 
-        updateLoadingStatus("Normaliserer references for \(sanitizedConfiguration.name)…", requestID: requestID)
+        updateLoadingStatus("Normaliserer references for \(sanitizedConfiguration.menuName())…", requestID: requestID)
         var normalizedConfiguration = retargetConfigurationToStagingIfNeeded(sanitizedConfiguration)
         let fallbackIdentity = await privateRequesterIdentity()
         let loadRequester = await requesterIdentity(
@@ -5802,11 +5805,11 @@ struct ContentView: View {
         if let resolver = CellBase.defaultCellResolver as? CellResolver {
             if let identity = loadRequester {
                 if shouldWarmConferenceRuntime(for: normalizedConfiguration) {
-                    updateLoadingStatus("Varmer opp lokal conference-runtime for \(sanitizedConfiguration.name)…", requestID: requestID)
+                    updateLoadingStatus("Varmer opp lokal conference-runtime for \(sanitizedConfiguration.menuName())…", requestID: requestID)
                     await BindingLocalCellRegistration.shared.warmConferenceRuntime(requester: identity)
                 }
                 guard !Task.isCancelled else { return }
-                updateLoadingStatus("Henter fjernkonfigurasjon for \(sanitizedConfiguration.name)…", requestID: requestID)
+                updateLoadingStatus("Henter fjernkonfigurasjon for \(sanitizedConfiguration.menuName())…", requestID: requestID)
                 normalizedConfiguration = await recoverRemoteConfigurationOnDemandIfNeeded(
                     normalizedConfiguration,
                     resolver: resolver,
@@ -5950,7 +5953,7 @@ struct ContentView: View {
         }
 
         guard !Task.isCancelled else { return }
-        updateLoadingStatus("Absorberer \(loadConfiguration.name) i porthole…", requestID: requestID)
+        updateLoadingStatus("Absorberer \(loadConfiguration.menuName()) i porthole…", requestID: requestID)
         let didLoad = await loadConfigurationIntoPorthole(
             loadConfiguration,
             requestID: requestID,
@@ -6067,7 +6070,7 @@ struct ContentView: View {
               let portholeIdentity = await (unauthenticatedConferenceLoad ? startupRequesterIdentity() : privateRequesterIdentity()),
               let porthole = try? await resolver.cellAtEndpoint(endpoint: Self.portholeEndpoint, requester: portholeIdentity) as? OrchestratorCell
         else {
-            let message = "Kunne ikke laste \(configuration.name): Porthole-runtime er ikke tilgjengelig."
+            let message = "Kunne ikke laste \(configuration.menuName()): Porthole-runtime er ikke tilgjengelig."
             diagnosticsStore.record(
                 severity: .error,
                 domain: "binding.load",
@@ -6132,7 +6135,7 @@ struct ContentView: View {
                     allowConferencePreviewFallback: false
                 )
             }
-            let message = "Kunne ikke absorbere \(configuration.name) i porthole: \(safeError)"
+            let message = "Kunne ikke absorbere \(configuration.menuName()) i porthole: \(safeError)"
             diagnosticsStore.record(
                 severity: .error,
                 domain: "binding.load",
@@ -6170,7 +6173,7 @@ struct ContentView: View {
                 message: "Readable roots for \(configuration.name) were not ready after initial absorb. Rewarming local conference runtime and probing once more."
             )
             updateLoadingStatus(
-                "Varmer opp lokal conference-runtime på nytt for \(configuration.name)…",
+                "Varmer opp lokal conference-runtime på nytt for \(configuration.menuName())…",
                 requestID: requestID
             )
             await BindingLocalCellRegistration.shared.warmConferenceRuntime(requester: loadRequester)
@@ -6232,7 +6235,7 @@ struct ContentView: View {
                 "Root binding probe failed for \(configuration.name): \(summarizeBindingFailures(failures))",
                 domain: .skeleton
             )
-            let message = "Kunne ikke laste støttede data for \(configuration.name). \(failureSummary)"
+            let message = "Kunne ikke laste støttede data for \(configuration.menuName()). \(failureSummary)"
             diagnosticsStore.record(
                 severity: .error,
                 domain: "binding.load",
@@ -6507,7 +6510,7 @@ struct ContentView: View {
 
     private func loadingPlaceholderSkeleton(for configuration: CellConfiguration) -> SkeletonElement {
         placeholderSkeleton(
-            title: configuration.name,
+            title: configuration.menuName(),
             status: "Laster innhold…",
             detail: "HAVEN venter på at preview-state og bridge-references skal bli lesbare."
         )
@@ -6515,7 +6518,7 @@ struct ContentView: View {
 
     private func failurePlaceholderSkeleton(for configuration: CellConfiguration, detail: String) -> SkeletonElement {
         placeholderSkeleton(
-            title: configuration.name,
+            title: configuration.menuName(),
             status: "Kunne ikke hente innhold",
             detail: detail
         )
@@ -8955,7 +8958,7 @@ private struct MenuGroupLibraryView: View {
                     onSelect(configuration)
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(configuration.name)
+                        Text(configuration.menuName())
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.primary)
                         if let description = configuration.description,
@@ -8969,7 +8972,7 @@ private struct MenuGroupLibraryView: View {
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Åpne \(configuration.name)")
+                .accessibilityLabel("Åpne \(configuration.menuName())")
             }
             .overlay {
                 if configurations.isEmpty {

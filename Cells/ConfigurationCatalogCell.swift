@@ -8012,9 +8012,19 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
         return configuration
     }
 
+    nonisolated static let vaultLocalizedNames = ["nb-NO": "Hvelv", "en-US": "Vault"]
+
+    /// The Vault tab has no configuration of its own, so it borrows the Vault surface's names.
+    nonisolated static func vaultDisplayName(languages: [String] = Locale.preferredLanguages) -> String {
+        var configuration = CellConfiguration(name: "Vault")
+        configuration.setLocalizedNames(vaultLocalizedNames)
+        return configuration.menuName(languages: languages)
+    }
+
     nonisolated static func vaultWorkbenchMenuConfiguration() -> CellConfiguration {
         var configuration = vaultWorkbenchConfiguration()
         configuration.name = "Vault"
+        configuration.setLocalizedNames(vaultLocalizedNames)
         configuration.description = "Notater, lenker og state i lokal Vault."
         return configuration
     }
@@ -8710,6 +8720,7 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
         )
         configuration.addReference(CellReference(endpoint: "cell:///GraphIndex", subscribeFeed: false, label: "graph"))
         configuration.skeleton = personalVaultIdeasSurfaceSkeleton()
+        configuration.setLocalizedNames(["nb-NO": "Hvelv / Ideer", "en-US": "Vault / Ideas"])
         return configuration
     }
 
@@ -11381,7 +11392,8 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
             purpose: purpose,
             purposeDescription: purposeDescription,
             interests: BindingPersonalCopilotV1Policy.discoveryInterests(interests, policyCategory: policyCategory),
-            menuSlots: menuSlots.map(\.rawValue)
+            menuSlots: menuSlots.map(\.rawValue),
+            localizedText: configuration.discovery?.localizedText ?? [:]
         )
         let reviewSummary = "Curated Personal Co-Pilot surface: \(updated.name)"
         let metadata = BindingPersonalCopilotV1Policy.metadataHints(

@@ -875,7 +875,8 @@ final class WorkflowStudioCell: GeneralCell {
             purpose: "Workflow authoring",
             purposeDescription: "Build typed pipelines with agents, parsers, transforms, approvals, and source-backed publishing.",
             interests: ["workflow", "agents", "parsers", "transforms", "approval", "automation"],
-            menuSlots: ["upperMid", "lowerMid"]
+            menuSlots: ["upperMid", "lowerMid"],
+            localizedText: configuration.discovery?.localizedText ?? [:]
         )
 
         var references = normalized.cellReferences ?? []

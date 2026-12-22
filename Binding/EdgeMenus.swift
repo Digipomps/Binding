@@ -14,7 +14,7 @@ struct MenuItem: Identifiable {
     }
 
     init(icon: String, configuration: CellConfiguration) {
-        let trimmedTitle = configuration.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = configuration.menuName().trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedSubtitle = configuration.description?.trimmingCharacters(in: .whitespacesAndNewlines)
 
         self.icon = icon

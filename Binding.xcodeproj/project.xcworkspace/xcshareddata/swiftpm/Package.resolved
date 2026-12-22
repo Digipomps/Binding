@@ -33,7 +33,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Digipomps/CellProtocol.git",
       "state" : {
-        "revision" : "07ae22373eea5656470e269912e18927f497d464"
+        "revision" : "51d2f088397a01a86543219d78406f395fe4bf5d"
       }
     },
     {
@@ -79,15 +79,6 @@
       "state" : {
         "revision" : "8576f0d579b27020beccbccc3ea6844f3ddfc2c2",
         "version" : "0.14.0"
-      }
-    },
-    {
-      "identity" : "random-swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/GiacomoLeopizzi/random-swift",
-      "state" : {
-        "revision" : "a716c4b221d862d16730680560e62f749ca689ea",
-        "version" : "1.0.0"
       }
     },
     {
