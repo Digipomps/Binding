@@ -221,6 +221,7 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
 
         var failures: [String] = []
         var unverifiedRemote: [String] = []
+        var unverifiedOwnerOnly: [String] = []
         var verifiedCount = 0
 
         for entry in offered {
@@ -242,6 +243,17 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 // genuinely broken surface cannot hide behind this.
                 if Self.isRemoteEndpoint(entry.endpoint), Self.isTransportError(error) {
                     unverifiedRemote.append("\(entry.name) [\(entry.endpoint)]: \(Self.transportSummary(error))")
+                    continue
+                }
+                // A remote cell whose agreement this test identity cannot meet
+                // (state `signContract`: the contract asks for an owner or an
+                // invited relation) is private by design, e.g. a participant's own
+                // Arendalsuka program. The test has no such identity, so the
+                // surface is not verified here; it is counted and printed on its
+                // own. An explicit `denied`, or any rejection from a local
+                // endpoint, still fails.
+                if Self.isRemoteEndpoint(entry.endpoint), Self.requiresOwnership(error) {
+                    unverifiedOwnerOnly.append("\(entry.name) [\(entry.endpoint)]: \(error)")
                     continue
                 }
                 failures.append("\(entry.name) [\(entry.endpoint)]: threw \(error)")
@@ -268,6 +280,10 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
             }
         }
 
+        if !unverifiedOwnerOnly.isEmpty {
+            print("Ikke verifisert, krever eierskap:\n" + unverifiedOwnerOnly.joined(separator: "\n"))
+        }
+
         if !unverifiedRemote.isEmpty {
             // Printed, never silent: a reader of the log must be able to see
             // exactly which surfaces this run did not actually cover.
@@ -277,7 +293,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         XCTAssertTrue(
             failures.isEmpty,
             "\(failures.count) of \(offered.count) offered configurations are not fully loadable "
-                + "(verified \(verifiedCount), \(unverifiedRemote.count) skipped as unreachable):\n"
+                + "(verified \(verifiedCount), \(unverifiedRemote.count) skipped as unreachable, "
+                + "\(unverifiedOwnerOnly.count) skipped as owner-only):\n"
                 + failures.joined(separator: "\n")
         )
     }
@@ -298,6 +315,33 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         "Co-Pilot": 400.0,
         "Butler Chat": 400.0
     ]
+
+    /// Loads per surface; the median is what is judged against the budget.
+    static let loadAttemptsPerSurface = 5
+
+    /// User + system CPU of the test process, to tell work from waiting.
+    static func processCPUMilliseconds() -> Double {
+        var usage = rusage()
+        getrusage(RUSAGE_SELF, &usage)
+        func ms(_ t: timeval) -> Double { Double(t.tv_sec) * 1_000 + Double(t.tv_usec) / 1_000 }
+        return ms(usage.ru_utime) + ms(usage.ru_stime)
+    }
+
+    static func slowestReferences(_ report: CellConfigurationVerifier.ContractReport) -> String {
+        report.referenceResolutions
+            .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
+            .prefix(4)
+            .map { String(format: "%@ %.0f ms", $0.endpoint, $0.durationMilliseconds) }
+            .joined(separator: ", ")
+    }
+
+    static func slowestProbes(_ report: CellConfigurationVerifier.ContractReport) -> String {
+        report.rootProbeResolutions
+            .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
+            .prefix(4)
+            .map { String(format: "%@.%@ %.0f ms", $0.probe.label, $0.probe.rootKeypath, $0.durationMilliseconds) }
+            .joined(separator: ", ")
+    }
 
     /// Every local surface, three ways: it loads inside the budget on a warm
     /// runtime, its description passes the audit, and the butler finds it by
@@ -320,13 +364,69 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         var broken: [String] = []
         let clock = ContinuousClock()
         for entry in offered {
-            _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
-            let start = clock.now
+            // Measure the surface as its owner opens it: one identity that has
+            // already opened it once and so already has its identity-unique cells.
+            // With a new identity per load the test measured building those cells
+            // (the chat hub alone takes about 400 ms of CPU, once per identity),
+            // not opening the surface (HD-0639, measured 2026-12-13).
+            let owner = "verifier-timing-\(entry.name)"
+            _ = try? await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: owner)
             do {
-                let report = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
-                let elapsed = clock.now - start
-                let ms = Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15
+                // One load says as much about the Mac's other work as about the
+                // surface. Load it several times and judge the median: a single
+                // slow load under a busy machine no longer fails the test, but a
+                // surface that is slow most of the time still does. The budget
+                // and the ceilings are unchanged (HD-0639).
+                var attempts: [(ms: Double, report: CellConfigurationVerifier.ContractReport)] = []
+                for _ in 0..<Self.loadAttemptsPerSurface {
+                    let start = clock.now
+                    let attemptReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup, identityContext: owner)
+                    let elapsed = clock.now - start
+                    attempts.append((Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15, attemptReport))
+                }
+                attempts.sort { $0.ms < $1.ms }
+                let median = attempts[attempts.count / 2]
+                let ms = median.ms
+                let report = median.report
                 timings.append((entry.name, ms))
+                if Self.knownSlowSurfaces[entry.name] != nil {
+                    // The first open for a new identity builds its identity-unique
+                    // cells. Printed, not judged: that cost is paid once per identity.
+                    var cold: [Double] = []
+                    var coldReport: CellConfigurationVerifier.ContractReport?
+                    for _ in 0..<Self.loadAttemptsPerSurface {
+                        let start = clock.now
+                        coldReport = try await CellConfigurationVerifier.contractReport(for: entry.configuration, buttonsToExecute: [], identityMode: .startup)
+                        let elapsed = clock.now - start
+                        cold.append(Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15)
+                    }
+                    cold.sort()
+                    print(String(
+                        format: "Known slow %@, first open for a new identity: median %.0f ms of %d (min %.0f, max %.0f); references: %@",
+                        entry.name, cold[cold.count / 2], cold.count, cold.first!, cold.last!, coldReport.map(Self.slowestReferences) ?? "-"
+                    ))
+                    if entry.name == "Co-Pilot" {
+                        var construct: [Double] = []
+                        var cpu: [Double] = []
+                        for i in 0..<Self.loadAttemptsPerSurface {
+                            guard let owner = await BindingStartupIdentityVault.shared.initialize().identity(for: "verifier-hub-\(i)-\(UUID().uuidString)", makeNewIfNotFound: true) else { continue }
+                            let cpuBefore = Self.processCPUMilliseconds()
+                            let start = clock.now
+                            _ = await BindingConnectedPersonalChatHubCell(owner: owner)
+                            let elapsed = clock.now - start
+                            cpu.append(Self.processCPUMilliseconds() - cpuBefore)
+                            construct.append(Double(elapsed.components.seconds) * 1_000 + Double(elapsed.components.attoseconds) / 1e15)
+                        }
+                        print("Known slow Co-Pilot, hub construction alone (new identity, no resolver): ms \(construct.map { Int($0) }), process CPU ms \(cpu.map { Int($0) })")
+                    }
+                    // Name what the known-slow time is spent on, every run, so the
+                    // debt can be paid instead of just watched.
+                    print(String(
+                        format: "Known slow %@: median %.0f ms of %d (min %.0f, max %.0f); load %.0f ms, verifier total %.0f ms; references: %@; probes: %@",
+                        entry.name, ms, attempts.count, attempts.first!.ms, attempts.last!.ms, report.loadMilliseconds, report.totalMilliseconds,
+                        Self.slowestReferences(report), Self.slowestProbes(report)
+                    ))
+                }
                 if let ceiling = Self.knownSlowSurfaces[entry.name] {
                     // Known debt: still measured, still printed, and still
                     // failing if it gets worse than the ceiling it was
@@ -341,16 +441,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                     }
                 } else if ms > Self.localSurfaceLoadBudgetMilliseconds {
                     // Name the phase, not just the total: references, probes, load.
-                    let references = report.referenceResolutions
-                        .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
-                        .prefix(4)
-                        .map { String(format: "%@ %.0f ms", $0.endpoint, $0.durationMilliseconds) }
-                        .joined(separator: ", ")
-                    let probes = report.rootProbeResolutions
-                        .sorted { $0.durationMilliseconds > $1.durationMilliseconds }
-                        .prefix(4)
-                        .map { String(format: "%@.%@ %.0f ms", $0.probe.label, $0.probe.rootKeypath, $0.durationMilliseconds) }
-                        .joined(separator: ", ")
+                    let references = Self.slowestReferences(report)
+                    let probes = Self.slowestProbes(report)
                     slow.append(String(
                         format: "%@: %.0f ms (load %.0f ms, verifier total %.0f ms; references: %@; probes: %@)",
                         entry.name, ms, report.loadMilliseconds, report.totalMilliseconds, references, probes
@@ -366,7 +458,7 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         let table = timings.sorted { $0.ms > $1.ms }
             .map { String(format: "  %6.1f ms  %@%@", $0.ms, $0.name, Self.knownSlowSurfaces[$0.name] != nil ? "  [known slow]" : "") }
             .joined(separator: "\n")
-        print("Local surface load times (warm, startup identity):\n\(table)")
+        print("Local surface load times (warm, same startup identity, median of \(Self.loadAttemptsPerSurface)):\n\(table)")
         if !knownSlow.isEmpty {
             print("Known slow, tracked as debt (work-binding-copilot-surface-load-budget):\n  " + knownSlow.joined(separator: "\n  "))
         }
@@ -398,7 +490,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
                 summary: text("summary"),
                 tags: list("tags"),
                 interests: list("interests"),
-                sourceCellEndpoint: endpoint
+                sourceCellEndpoint: endpoint,
+                purposeRefs: ConfigurationCatalogCell.declaredPurposeRefs(configuration: configuration, catalogRefs: list("purposeRefs"), purpose: purpose)
             )
         }
         if BindingPersonalCopilotV1Policy.appStoreCatalogGateEnabled {
@@ -509,6 +602,16 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
             || text.contains("network connection was lost")
     }
 
+    /// The remote scaffold answered, but its agreement asks for something this
+    /// identity cannot give (owner or invited relation). Deliberately narrow:
+    /// only `contractRejected(_, "signContract")`, never `denied` or other states.
+    private static func requiresOwnership(_ error: Error) -> Bool {
+        if case let RemoteEndpointAccessSupport.AccessError.contractRejected(_, state) = error {
+            return state == ConnectState.signContract.rawValue
+        }
+        return false
+    }
+
     private static func transportSummary(_ error: Error) -> String {
         let nsError = error as NSError
         return "\(nsError.domain) \(nsError.code): \(nsError.localizedDescription)"
@@ -567,6 +670,42 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         default:
             return []
         }
+    }
+
+    /// purposeref-paakrevd WP4 (TESTRESULT#dekning): how many catalog
+    /// configurations declare a valid purpose ref. Counted, not filled
+    /// (recommendation 3): surfaces without refs are still found on words.
+    /// The slug the catalog derives from the purpose text is not a declared ref.
+    func testCatalogPurposeRefCoverageIsCounted() async throws {
+        let owner = await makeStaticCatalogAuditOwnerIdentity()
+        let catalog = await ConfigurationCatalogCell(owner: owner)
+        _ = try? await catalog.set(keypath: "syncScaffoldPurposeGoals", value: .null, requester: owner)
+        guard case let .list(items) = try await catalog.get(keypath: "catalogEntries", requester: owner) else {
+            XCTFail("catalogEntries did not return a list")
+            return
+        }
+        var total = 0
+        var withDeclared: [String] = []
+        var withInvalid: [String] = []
+        for item in items {
+            guard case let .object(object) = item,
+                  case let .cellConfiguration(configuration)? = object["configuration"],
+                  case let .string(purpose)? = object["purpose"] else { continue }
+            total += 1
+            var catalogRefs: [String] = []
+            if case let .list(values)? = object["purposeRefs"] {
+                catalogRefs = values.compactMap { if case let .string(value) = $0 { return value } else { return nil } }
+            }
+            let declared = ConfigurationCatalogCell.declaredPurposeRefs(configuration: configuration, catalogRefs: catalogRefs, purpose: purpose)
+            if !declared.isEmpty { withDeclared.append("\(configuration.name): \(declared.joined(separator: ", "))") }
+            if let invalid = configuration.discovery?.invalidPurposeRefs, !invalid.isEmpty {
+                withInvalid.append("\(configuration.name): \(invalid.joined(separator: ", "))")
+            }
+        }
+        print("WP4-DEKNING: \(withDeclared.count) av \(total) konfigurasjoner har gyldige deklarerte purposeRefs; \(withInvalid.count) har refs med feil form")
+        if !withDeclared.isEmpty { print("WP4-DEKNING med refs:\n  " + withDeclared.sorted().joined(separator: "\n  ")) }
+        if !withInvalid.isEmpty { print("WP4-DEKNING feil form:\n  " + withInvalid.sorted().joined(separator: "\n  ")) }
+        XCTAssertGreaterThan(total, 0, "the catalog must have entries to count")
     }
 
     func testConfigurationCatalogSkeletonsPassStaticStructureAudit() async throws {
@@ -692,6 +831,8 @@ final class CellConfigurationVerifierXCTest: XCTestCase {
         case .Text(let text):
             inspectVisibleText(text.text, at: path, report: &report)
         case .AttachmentField:
+            report.inputCount += 1
+        case .TimeInput, .DateInput:
             report.inputCount += 1
         case .FileUpload:
             report.inputCount += 1

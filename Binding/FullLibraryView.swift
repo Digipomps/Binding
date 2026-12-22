@@ -248,6 +248,22 @@ nonisolated enum LibraryPreviewSkeletonSupport {
                 modifiers: picker.modifiers
             )
 
+        case .TimeInput(let input):
+            // Static preview: never read or write the time value.
+            return placeholderCollection(
+                title: input.label ?? "Preview time",
+                detail: previewLabel(from: input.keypath) ?? "Statisk tidsvalg i biblioteket.",
+                modifiers: input.modifiers
+            )
+
+        case .DateInput(let input):
+            // Static preview: never read or write the date value.
+            return placeholderCollection(
+                title: input.label ?? "Preview date",
+                detail: previewLabel(from: input.keypath) ?? "Statisk datovalg i biblioteket.",
+                modifiers: input.modifiers
+            )
+
         case .Tabs(let tabs):
             var usesPlaceholders = false
             let sanitizedPanels = tabs.panels.map { panel in

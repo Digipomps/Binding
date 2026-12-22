@@ -1326,6 +1326,10 @@ enum SkeletonElementParameterCatalog {
             return [.spacing]
         case .Toggle:
             return [.label, .keypath, .isOn]
+        case .TimeInput, .DateInput:
+            // The editor has no parameter fields for the temporal inputs yet (CellProtocol 07ae223);
+            // they are named and carry modifiers, but their own fields are edited in JSON.
+            return []
         case .Picker:
             return [
                 .label,

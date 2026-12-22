@@ -243,8 +243,13 @@ final class NearbyScannerImplementationTests: XCTestCase {
         excerpt.thumbnail = pictureData as Data
         XCTAssertNoThrow(try excerpt.validate())
         value["selectedAdvertisement"] = try JSONDecoder().decode(ValueType.self, from: JSONEncoder().encode(excerpt))
-        let directory = URL(fileURLWithPath: "/tmp/haven-nearby-20260910/render", isDirectory: true)
+        // The test host is sandboxed: a fixed /tmp path is outside its container and
+        // writing there fails with EPERM. Use the host's own temporary directory.
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("haven-nearby-render", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        print("Nearby radar renders: \(directory.path)")
         for width in [360.0, 736.0] {
             let view = NearbyRadarSurface(value: .object(value), onSelect: { _ in })
                 .padding(20).frame(width: width).background(Color(nsColor: .windowBackgroundColor))

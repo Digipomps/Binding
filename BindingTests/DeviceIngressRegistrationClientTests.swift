@@ -1849,7 +1849,13 @@ struct DeviceIngressRegistrationClientTests {
         ]
         for command in commands {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            // /usr/bin/git is an xcrun shim, and xcrun refuses to run inside the
+            // sandboxed test host ("cannot be used within an App Sandbox"). Call the
+            // developer directory's git directly, as generate_binding_build_provenance.sh does.
+            let developerDirectory = ProcessInfo.processInfo.environment["DEVELOPER_DIR"]
+                ?? "/Applications/Xcode.app/Contents/Developer"
+            process.executableURL = URL(fileURLWithPath: developerDirectory)
+                .appendingPathComponent("usr/bin/git")
             process.arguments = ["-C", url.path] + command
             try process.run()
             process.waitUntilExit()

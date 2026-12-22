@@ -279,6 +279,16 @@ enum SkeletonTreeMutations {
             mutate(&modifiers)
             picker.modifiers = modifiers
             return .Picker(picker)
+        case .TimeInput(var input):
+            var modifiers = input.modifiers ?? SkeletonModifiers()
+            mutate(&modifiers)
+            input.modifiers = modifiers
+            return .TimeInput(input)
+        case .DateInput(var input):
+            var modifiers = input.modifiers ?? SkeletonModifiers()
+            mutate(&modifiers)
+            input.modifiers = modifiers
+            return .DateInput(input)
         case .Tabs(var tabs):
             var modifiers = tabs.modifiers ?? SkeletonModifiers()
             mutate(&modifiers)
