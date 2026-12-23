@@ -710,9 +710,19 @@ final class BindingRuntimeBootstrapXCTest: XCTestCase {
                 requester: firstOwner
             )
 
+            let firstIssuers = try await resolver.cellAtEndpoint(
+                endpoint: "cell:///TrustedIssuers",
+                requester: firstOwner
+            )
+            let root = URL(fileURLWithPath: try XCTUnwrap(CellBase.documentRootPath))
+            let issuersDirectory = try XCTUnwrap(
+                [root, root.appendingPathComponent("CellsContainer")]
+                    .map { $0.appendingPathComponent(firstIssuers.uuid) }
+                    .first { FileManager.default.fileExists(atPath: $0.path) }
+            )
+
             let secondVault = BindingStartupIdentityVault()
             CellBase.defaultIdentityVault = secondVault
-            await resolver.refreshNamedResolveOwnersFromCurrentVault()
             await BindingLocalCellRegistration.shared.ensureLocallyRegistered()
 
             let resolvedSecondOwner = await secondVault.identity(
@@ -727,6 +737,27 @@ final class BindingRuntimeBootstrapXCTest: XCTestCase {
 
             XCTAssertNotEqual(firstOwner.uuid, secondOwner.uuid)
             XCTAssertNotEqual(firstPorthole.uuid, secondPorthole.uuid)
+
+            // A Cell opened before sign-in is still there, with its first owner.
+            let keptIssuers = try await resolver.cellAtEndpoint(
+                endpoint: "cell:///TrustedIssuers",
+                requester: firstOwner
+            )
+            XCTAssertEqual(keptIssuers.uuid, firstIssuers.uuid)
+
+            // Only its owner can give up the name, and the data stays.
+            await BindingLocalCellRegistration.releaseSharedCellNames(ownedBy: secondOwner, on: resolver)
+            let afterStranger = await resolver.namedCells(requester: secondOwner)
+            XCTAssertEqual(afterStranger["TrustedIssuers"], firstIssuers.uuid)
+            await BindingLocalCellRegistration.releaseSharedCellNames(ownedBy: firstOwner, on: resolver)
+            let secondIssuers = try await resolver.cellAtEndpoint(
+                endpoint: "cell:///TrustedIssuers",
+                requester: secondOwner
+            )
+            XCTAssertNotEqual(secondIssuers.uuid, firstIssuers.uuid)
+            let issuersOwner = try await secondIssuers.getOwner(requester: secondOwner)
+            XCTAssertTrue(issuersOwner.referencesSameSigningIdentity(as: secondOwner))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: issuersDirectory.path))
 
             let orchestrator = try XCTUnwrap(secondPorthole as? OrchestratorCell)
             let configuration = ConfigurationCatalogCell.conferenceDemoLauncherWorkbenchConfiguration()
@@ -8513,7 +8544,6 @@ struct BindingTests {
 
     private func makeOwnerIdentity() async -> Identity {
         CellBase.defaultIdentityVault = Self.testIdentityVault
-        await CellResolver.sharedInstance.refreshNamedResolveOwnersFromCurrentVault()
         return await Self.testIdentityVault.identity(for: "private", makeNewIfNotFound: true)!
     }
 

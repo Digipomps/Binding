@@ -569,11 +569,6 @@ enum BindingRuntimeBootstrap {
             CellBase.typedCellUtility = resolver.tcUtility
         }
 
-        // The app intentionally transitions from a prompt-free startup vault
-        // to the authenticated vault. Keep scaffold-unique resolve ownership
-        // aligned with whichever vault is active before any cell is reused.
-        await resolver.refreshNamedResolveOwnersFromCurrentVault()
-
         try? await resolver.registerDefaultWebSocketBridgeTransports()
         if CellBase.hostname != "localhost", !CellBase.hostname.isEmpty {
             resolver.registerRemoteCellHost(
@@ -627,7 +622,6 @@ enum BindingRuntimeBootstrap {
             return
         }
         CellBase.defaultIdentityVault = identityVault
-        await CellResolver.sharedInstance.refreshNamedResolveOwnersFromCurrentVault()
     }
 
     @MainActor
