@@ -1072,11 +1072,14 @@ struct ChatWorkbenchParityTests {
         recipient.displayName = "Vegar"
 
         let endpointName = "BindingInviteReceiver\(suffix)"
+        // The resolver never creates identities: the host provides the one that owns the shared endpoint.
+        let receiverDomain = "binding-invite-receiver-\(suffix)"
+        _ = try #require(await vault.identity(for: receiverDomain, makeNewIfNotFound: true))
         try await resolver.addCellResolve(
             name: endpointName,
             cellScope: .scaffoldUnique,
             persistency: .ephemeral,
-            identityDomain: "binding-invite-receiver-\(suffix)",
+            identityDomain: receiverDomain,
             type: BindingContactEndpointCell.self
         )
         let endpoint = try #require(try await resolver.cellAtEndpoint(

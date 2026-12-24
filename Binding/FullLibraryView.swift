@@ -36,6 +36,9 @@ nonisolated enum LibraryPreviewSkeletonSupport {
         case .Audio(let audio):
             // Static preview: never load or play the audio source.
             return placeholderCollection(title: audio.title ?? "Audio", detail: "Lydspilleren åpnes med runtime-data.", modifiers: audio.modifiers)
+        case .Video(let video):
+            // Static preview: never load or play the video source.
+            return placeholderCollection(title: video.title ?? "Video", detail: "Videospilleren åpnes med runtime-data.", modifiers: video.modifiers)
         case .AudioQueue(let queue):
             // Static preview: never load or play the queued tracks.
             return placeholderCollection(title: queue.label ?? "Audio queue", detail: "Lydkøen åpnes med runtime-data.", modifiers: queue.modifiers)

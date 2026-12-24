@@ -1354,7 +1354,7 @@ enum SkeletonElementParameterCatalog {
                 .supportsDrop,
                 .uploadMode
             ]
-        case .Tree, .ComponentSurface, .AttachmentField, .Object, .HStack, .VStack, .Divider, .Section, .ZStack, .Tabs, .NavigationBar, .Audio, .AudioQueue, .Unsupported:
+        case .Tree, .ComponentSurface, .AttachmentField, .Object, .HStack, .VStack, .Divider, .Section, .ZStack, .Tabs, .NavigationBar, .Audio, .AudioQueue, .Video, .Unsupported:
             return []
         }
     }

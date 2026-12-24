@@ -80,12 +80,9 @@ actor BindingLocalCellRegistration {
         // we never validate (or reuse) local cells against a stale startup
         // identity after the authenticated vault takes over.
         await BindingRuntimeBootstrap.ensureInfrastructureBaseline()
-        if let resolver = CellBase.defaultCellResolver as? CellResolver {
-            // Named identity-unique resolves survive process-local bootstrap
-            // state. Rebind their owner descriptors before deciding whether
-            // existing instances are usable under a replacement vault.
-            await resolver.refreshNamedResolveOwnersFromCurrentVault()
-        }
+        // The resolver never creates identities. This app does it here, so that a
+        // shared Cell that is created later has an owner.
+        _ = await activePrivateRuntimeIdentity()
 
         if isLocallyRegistered {
             if !(await localRegistrationStillUsableForActiveIdentity()) {
@@ -117,8 +114,12 @@ actor BindingLocalCellRegistration {
             // also schedules setupPorthole(), which is only safe once a user
             // surface asks for authenticated runtime work.
             await Self.registerAll(on: resolver)
-            if let activeResolver = CellBase.defaultCellResolver as? CellResolver {
-                await activeResolver.refreshNamedResolveOwnersFromCurrentVault()
+            if let owner = await activePrivateRuntimeIdentity(),
+               let startupOwner = await BindingStartupIdentityVault.shared.identity(
+                   for: "private",
+                   makeNewIfNotFound: false
+               ), !startupOwner.referencesSameSigningIdentity(as: owner) {
+                await Self.releaseSharedCellNames(ownedBy: startupOwner, on: resolver)
             }
             localRegistrationIdentityBinding = await activePrivateRuntimeIdentity().map(RuntimeIdentityBinding.init)
             isLocallyRegistered = true
@@ -137,6 +138,25 @@ actor BindingLocalCellRegistration {
         }
         print("HAVEN local cell registration remained unusable after \(Self.localRegistrationValidationAttemptLimit) attempts.")
         return false
+    }
+
+    private static let sharedCellNames = ["Lobby", "TrustedIssuers", "Chat", "Identities"]
+
+    /// Before sign-in the app runs with a startup identity, and a shared Cell
+    /// opened then belongs to that identity for good. After sign-in the startup
+    /// identity, as the Cell's owner, gives up the name, so that the signed-in
+    /// owner gets a Cell of their own. Stored data is kept, and a Cell that
+    /// belongs to anyone else keeps its name.
+    static func releaseSharedCellNames(ownedBy owner: Identity, on resolver: CellResolver) async {
+        for name in sharedCellNames {
+            do {
+                try await resolver.removeSharedCellName(name, requester: owner)
+                print("HAVEN shared cell \(name) belonged to the startup identity; its name is free, stored data is kept.")
+            } catch {
+                // Not opened yet, or already owned by the signed-in identity.
+                CellBase.diagnosticLog("Shared name \(name) kept: \(error)", domain: .resolver)
+            }
+        }
     }
 
     private func activePrivateRuntimeIdentity() async -> Identity? {
