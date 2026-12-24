@@ -247,6 +247,8 @@ enum BindingSkeletonPresentationSupport {
             return value.modifiers
         case .Audio(let value):
             return value.modifiers
+        case .Video(let value):
+            return value.modifiers
         case .Unsupported(let value):
             return value.modifiers
         @unknown default:
@@ -756,6 +758,9 @@ enum BindingSkeletonPresentationSupport {
         case .Audio(var value):
             value.modifiers = modifiers
             return .Audio(value)
+        case .Video(var value):
+            value.modifiers = modifiers
+            return .Video(value)
         case .Unsupported(var value):
             value.modifiers = modifiers
             return .Unsupported(value)
