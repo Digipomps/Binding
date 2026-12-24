@@ -7973,7 +7973,7 @@ struct BindingTests {
             type: ConfigurationCatalogCell.self
         )
         try? await resolver.addCellResolve(
-            name: "RootOnlyState",
+            name: "StoredRootOnlyState",
             cellScope: .scaffoldUnique,
             persistency: .persistant,
             identityDomain: "private",
@@ -7992,7 +7992,7 @@ struct BindingTests {
         try await porthole.loadCellConfiguration(catalogConfiguration, requester: owner)
 
         var rootStateConfiguration = CellConfiguration(name: "Root State Workspace")
-        rootStateConfiguration.addReference(CellReference(endpoint: "cell:///RootOnlyState", label: "rootState"))
+        rootStateConfiguration.addReference(CellReference(endpoint: "cell:///StoredRootOnlyState", label: "rootState"))
         try await porthole.loadCellConfiguration(rootStateConfiguration, requester: owner)
 
         #expect(porthole.getCellConfiguration()?.name == "Root State Workspace")
