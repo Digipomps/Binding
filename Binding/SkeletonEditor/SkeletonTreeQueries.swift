@@ -44,6 +44,7 @@ enum SkeletonTreeQueries {
         case .NavigationBar(let navigationBar): return navigationBar.modifiers
         case .Visualization(let visualization): return visualization.modifiers
         case .Audio(let audio): return audio.modifiers
+        case .Video(let video): return video.modifiers
         case .AudioQueue(let queue): return queue.modifiers
         case .Unsupported(let unsupported): return unsupported.modifiers
         }
@@ -85,6 +86,7 @@ enum SkeletonTreeQueries {
         case .NavigationBar: return "NavigationBar"
         case .Visualization: return "Visualization"
         case .Audio: return "Audio"
+        case .Video: return "Video"
         case .AudioQueue: return "AudioQueue"
         case .Unsupported(let unsupported):
             return "Unsupported(\(unsupported.elementType))"

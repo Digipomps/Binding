@@ -5983,7 +5983,7 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
         switch scope {
         case .template:
             return "TEMPLATE"
-        case .identityUnique:
+        case .identityUnique, .entityUnique:
             return "LOCAL"
         case .scaffoldUnique:
             return "LOCAL"

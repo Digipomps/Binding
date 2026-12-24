@@ -194,6 +194,11 @@ enum SkeletonTreeMutations {
             mutate(&modifiers)
             audio.modifiers = modifiers
             return .Audio(audio)
+        case .Video(var video):
+            var modifiers = video.modifiers ?? SkeletonModifiers()
+            mutate(&modifiers)
+            video.modifiers = modifiers
+            return .Video(video)
         case .AudioQueue(var queue):
             var modifiers = queue.modifiers ?? SkeletonModifiers()
             mutate(&modifiers)

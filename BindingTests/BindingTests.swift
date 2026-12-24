@@ -9600,6 +9600,8 @@ struct BindingTests {
                 append(image.modifiers)
             case .Audio(let audio):
                 append(audio.modifiers)
+            case .Video(let video):
+                append(video.modifiers)
             case .AudioQueue(let queue):
                 append(queue.modifiers)
             case .TimeInput(let input):
