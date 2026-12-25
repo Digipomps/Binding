@@ -727,6 +727,7 @@ struct ContentView: View {
     @State private var presentingFullLibrary: Bool = false
     @State private var presentingMenuLibrary: EdgePosition?
     @State private var loadErrorMessage: String?
+    @State private var openingMeldFeil = false
     @State private var isLoadingConfiguration = false
     @State private var loadingStatusMessage: String?
     @State private var topChromeHeight: CGFloat = 0
@@ -1777,6 +1778,126 @@ struct ContentView: View {
         selectPersonalCopilotDestination(.defaultDestination(for: tab))
     }
 
+    @ViewBuilder
+    private var meldFeilButton: some View {
+        if runtimeBootstrapIsReady {
+            Button(action: openMeldFeil) {
+                ViewThatFits(in: .horizontal) {
+                    if !usesCompactEditorChrome {
+                        Label(MeldFeil.title, systemImage: "flag.fill").fixedSize()
+                    }
+                    Label("Meld", systemImage: "flag.fill").fixedSize()
+                    Image(systemName: "flag.fill")
+                }
+                .foregroundStyle(.black)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Color(red: 0.96, green: 0.62, blue: 0.04))
+            .controlSize(.small)
+            .accessibilityLabel(MeldFeil.title)
+            .accessibilityIdentifier("binding.meldFeil")
+            .help(MeldFeil.title)
+            .disabled(openingMeldFeil)
+        }
+    }
+
+    private func openMeldFeil() {
+        guard runtimeBootstrapIsReady, !openingMeldFeil else { return }
+        guard editorMode != .edit || !editorState.isDirty else {
+            loadErrorMessage = "Lagre eller forkast endringene før du åpner meldeskjemaet."
+            return
+        }
+#if os(iOS)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+        let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.screen.bounds.size
+#else
+        let device = "Mac"
+        let screen = (conferenceAutomationWindow?.screen ?? NSScreen.main)?.frame.size
+#endif
+        let fields = MeldFeil.draft(
+            help: contextualCopilotHelpPayload(),
+            navigation: conferenceNavigationStack.map(\.name),
+            lastError: loadErrorMessage, device: device, screen: screen ?? .zero,
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–",
+            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "–"
+        )
+        configurationLoadTask = configurationLoadCoordinator.enqueue {
+            openingMeldFeil = true
+            defer { openingMeldFeil = false }
+            do {
+                try await loadMeldFeil(fields)
+            } catch MeldFeilError.agreement {
+                guard !Task.isCancelled else { return }
+                loadErrorMessage = "Kontroller innloggingen og avtalen for innboksen før du melder feil eller ønsker."
+            } catch {
+                guard !Task.isCancelled else { return }
+                loadErrorMessage = "Kunne ikke åpne meldeskjemaet. Kontroller forbindelsen og prøv igjen."
+            }
+        }
+    }
+
+    @MainActor
+    private func loadMeldFeil(_ fields: Object) async throws {
+        guard runtimeBootstrapIsReady,
+              let resolver = CellBase.defaultCellResolver as? CellResolver,
+              let requester = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: false)
+        else { throw MeldFeilError.unavailable }
+
+        // Pick one configured scaffold. Never retry the draft on a different host.
+        let defaultHost = BindingPersonalCopilotV1Policy.stagingSurfaceTestingEnabled
+            ? Self.stagingHost : "haven.digipomps.org"
+        let catalogs = BindingRuntimeSurfaceLaunchSupport.configuredRemoteCatalogEndpoints(
+            environment: ProcessInfo.processInfo.environment,
+            defaultEndpoint: "cell://\(defaultHost)/ConfigurationCatalog"
+        )
+        guard let catalog = catalogs.first, let origin = catalogOrigin(from: catalog),
+              BindingPersonalCopilotV1Policy.approvedRemoteHosts.contains(origin.host),
+              catalog == "cell://\(origin.host)/ConfigurationCatalog"
+        else { throw MeldFeilError.unavailable }
+        registerRemoteCatalogHostIfNeeded(origin, resolver: resolver)
+        let menu = try await RemoteEndpointAccessSupport.readValue(
+            endpoint: catalog, keypath: "upperMidMenu", resolver: resolver,
+            requester: requester, accessLabel: "binding.meldFeil.catalog"
+        )
+        try Task.checkCancellation()
+        let endpoint = "cell://\(origin.host)/MeldFeil"
+        let provenance = ConfigurationProvenance.remoteOwnerPublished(origin)
+        guard let published = menu.cellConfigurations.first(where: { $0.uuid.lowercased() == MeldFeil.formID }),
+              let form = normalizeConfigurationForResolver(published, provenance: provenance, resolver: resolver),
+              MeldFeil.isForm(form), form.cellReferences?.first?.endpoint == endpoint
+        else { throw MeldFeilError.unavailable }
+
+        let cell = try await RemoteEndpointAccessSupport.resolveMeddle(
+            endpoint: endpoint, resolver: resolver, requester: requester, accessLabel: "binding.meldFeil"
+        )
+        @MainActor func checkRequester() async throws {
+            guard runtimeBootstrapIsReady,
+                  let current = await CellBase.defaultIdentityVault?.identity(for: "private", makeNewIfNotFound: false),
+                  current.uuid == requester.uuid else { throw MeldFeilError.agreement }
+            try Task.checkCancellation()
+        }
+        try await checkRequester()
+        let result = try await cell.set(keypath: "aapne", value: .object(fields), requester: requester)
+        guard case let .object(reply)? = result else { throw MeldFeilError.unavailable }
+        if reply["code"] == .string("agreement_required") || reply["code"] == .string("denied") {
+            throw MeldFeilError.agreement
+        }
+        guard reply["status"] == .string("ok") else { throw MeldFeilError.unavailable }
+        try await checkRequester()
+        if editorMode == .edit {
+            guard !editorState.isDirty else { throw MeldFeilError.unavailable }
+            // Leaving edit mode normally reapplies the working document. An
+            // unchanged document must not queue a second load over the form.
+            editorState.endEditing()
+            editorMode = .view
+        }
+        prepareConferenceNavigation(for: form, mode: .reset)
+        await loadConfigurationForEditing(form, provenance: provenance)
+    }
+
+    private enum MeldFeilError: Error { case unavailable, agreement }
+
     private func openContextualCopilotHelp() {
         let payload = contextualCopilotHelpPayload()
         openCopilotChatSurfaceForHelp()
@@ -1934,6 +2055,11 @@ struct ContentView: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
+                    if runtimeBootstrapIsReady {
+                        Button("Meld dette", action: openMeldFeil)
+                            .font(.caption)
+                            .disabled(openingMeldFeil)
+                    }
                     Button("Lukk") {
                         self.loadErrorMessage = nil
                     }
@@ -2016,6 +2142,8 @@ struct ContentView: View {
             .accessibilityLabel("Flater")
             .help("Velg Personal Co-Pilot-flate")
 
+            meldFeilButton
+
             Button {
                 openContextualCopilotHelp()
             } label: {
@@ -2024,6 +2152,7 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
             .accessibilityLabel("Hjelp")
+            .accessibilityIdentifier("binding.contextHelp")
             .help("Åpne Co-Pilot Chat med kontekst fra aktiv flate.")
 
             Button {
@@ -3103,6 +3232,8 @@ struct ContentView: View {
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
 
+            meldFeilButton
+
             Button {
                 openContextualCopilotHelp()
             } label: {
@@ -3110,6 +3241,8 @@ struct ContentView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .accessibilityLabel("Hjelp")
+            .accessibilityIdentifier("binding.contextHelp")
             .help("Åpne Co-Pilot Chat med kontekst fra aktiv flate.")
 
             Picker("Modus", selection: $editorMode) {
@@ -3195,6 +3328,8 @@ struct ContentView: View {
             .controlSize(.regular)
             .accessibilityLabel("Bibliotek")
 
+            meldFeilButton
+
             Button {
                 openContextualCopilotHelp()
             } label: {
@@ -3204,6 +3339,7 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .controlSize(.regular)
             .accessibilityLabel("Hjelp")
+            .accessibilityIdentifier("binding.contextHelp")
 
             Menu {
                 convenienceToolsMenuContent
@@ -6010,6 +6146,7 @@ struct ContentView: View {
             return true
         }
 
+        if MeldFeil.isForm(configuration) { return false }
         let metadata = BindingPersonalCopilotSurfaceMetadata(configuration: configuration)
         return metadata.appStoreScope != BindingPersonalCopilotV1Policy.appStoreScope
     }
