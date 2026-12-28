@@ -14,6 +14,14 @@
 	<string>$(HAVEN_DEVICE_INGRESS_CHALLENGE_ISSUER_BASE64)</string>
 	<key>HAVENDeviceIngressRolloutEnvironment</key>
 	<string>$(HAVEN_DEVICE_INGRESS_ROLLOUT_ENVIRONMENT)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>HAVEN bruker posisjonen til å lagre stedene du selv gir navn. Kartpunktene blir på denne telefonen.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Med «Alltid» kan iPhone si fra til HAVEN når du kommer til eller drar fra stedene dine, også når HAVEN er lukket. Kartpunktene blir på denne telefonen.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>org.digipomps.haven.places-refresh</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>HAVEN bruker kameraet til å skanne koden som kobler denne telefonen til entiteten din.</string>
 	<key>CFBundleURLTypes</key>
@@ -44,6 +52,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
+		<string>fetch</string>
 	</array>
 	<key>UTExportedTypeDeclarations</key>
 	<array>

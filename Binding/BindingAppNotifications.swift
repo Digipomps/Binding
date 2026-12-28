@@ -749,6 +749,7 @@ final class BindingAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             }
             PendingActionInboxViewModel.shared.reloadPersistedActions()
         }
+        HavenPlacesLaunch.didFinishLaunching()
         return true
     }
 

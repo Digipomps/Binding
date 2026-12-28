@@ -454,6 +454,14 @@ actor BindingLocalCellRegistration {
         await registerVaultGraphLocalCells(on: resolver)
         await registerRelationsAndInviteCells(on: resolver)
         await register(
+            name: "MyPlaces",
+            cellScope: .identityUnique,
+            persistency: .persistant,
+            identityDomain: "private",
+            type: MyPlacesCell.self,
+            resolver: resolver
+        )
+        await register(
             name: "PersonalAgendaContext",
             cellScope: .identityUnique,
             persistency: .persistant,

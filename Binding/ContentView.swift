@@ -290,6 +290,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
     case inviteChat = "Butler Chat"
     case relations = "Relasjoner"
     case extendEntity = "Utvid entiteten"
+    case myPlaces = "Stedene mine"
     case agendaContext = "Agenda Context"
     case butterpopStudio = "Butterpop Studio"
     case vaultIdeas = "Vault / Ideas"
@@ -323,7 +324,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
             return .matches
         case .inviteChat:
             return .chat
-        case .extendEntity:
+        case .extendEntity, .myPlaces:
             return .profile
         case .vaultIdeas, .personalCopilotCatalog:
             return .vault
@@ -334,7 +335,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
 
     var sidebarSectionTitle: String {
         switch self {
-        case .personalHome, .myProfile, .publishPublicProfile, .privacyAudit, .extendEntity:
+        case .personalHome, .myProfile, .publishPublicProfile, .privacyAudit, .extendEntity, .myPlaces:
             return "Personal"
         case .publicProfileDirectory, .matches, .inviteChat, .meetingIntent, .relations:
             return "Network"
@@ -368,6 +369,8 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
             return HavenRelationsWorkbench.configuration()
         case .extendEntity:
             return BindingEntityScaffoldExtensionCell.menuConfiguration()
+        case .myPlaces:
+            return MyPlacesSurface.configuration() ?? CellConfiguration(name: rawValue)
         case .agendaContext:
             return ConfigurationCatalogCell.personalAgendaContextMenuConfiguration()
         case .butterpopStudio:
@@ -399,7 +402,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
 
     static var sidebarSections: [(title: String, destinations: [BindingPersonalCopilotDestination])] {
         let sections: [(title: String, destinations: [BindingPersonalCopilotDestination])] = [
-            ("Personal", [.personalHome, .myProfile, .publishPublicProfile, .privacyAudit, .extendEntity]),
+            ("Personal", [.personalHome, .myProfile, .publishPublicProfile, .privacyAudit, .extendEntity, .myPlaces]),
             // Relations sits where the people are. It was in the menu
             // configuration list for ten days and in no sidebar — a surface
             // nobody can open is a surface that does not exist.
@@ -422,7 +425,10 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
     static func visibleDestinations(
         appStoreCatalogGateEnabled: Bool
     ) -> [BindingPersonalCopilotDestination] {
-        guard appStoreCatalogGateEnabled else { return allCases }
+        guard appStoreCatalogGateEnabled else {
+            // The trial build is the only one that can follow places so far.
+            return allCases.filter { $0 != .myPlaces || HavenPlacesRuntime.trialEnabled }
+        }
         return allCases.filter { destination in
             guard let releaseConfigurationName = destination.releaseConfigurationName else {
                 return false
@@ -926,6 +932,8 @@ struct ContentView: View {
         }
         .onChange(of: activeConfiguration?.uuid) { _, _ in
             refreshDiagnosticsValidation()
+            MyPlacesModel.shared.screen = activeConfiguration?.name == BindingPersonalCopilotDestination.myPlaces.rawValue
+                ? .porthole { legacyPortholeViewModel } : nil
             if let activeConfiguration { legacyPortholeViewModel.configureLocalization(for: activeConfiguration) }
         }
         .onChange(of: activeConfiguration?.localization) { _, _ in
