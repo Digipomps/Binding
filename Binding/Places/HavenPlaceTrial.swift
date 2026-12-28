@@ -23,6 +23,8 @@ nonisolated struct HavenPlaceTrial: Codable, Equatable, Sendable {
         case permission
         /// iOS gave HAVEN a moment in the background to renew the deadline.
         case refreshed
+        /// iOS could no longer answer for an area.
+        case lostTrack
     }
 
     struct Entry: Codable, Equatable, Sendable {

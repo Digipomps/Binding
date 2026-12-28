@@ -430,6 +430,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
             return allCases.filter { $0 != .myPlaces || HavenPlacesRuntime.trialEnabled }
         }
         return allCases.filter { destination in
+            if destination == .myPlaces { return HavenPlacesRuntime.trialEnabled }
             guard let releaseConfigurationName = destination.releaseConfigurationName else {
                 return false
             }

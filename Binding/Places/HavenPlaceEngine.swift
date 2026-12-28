@@ -131,6 +131,8 @@ final class HavenPlaceEngine {
         guard isLoaded, permission == .always, !contents.places.places.isEmpty else { return }
         let answers = await driver.lastAnswers()
         if refreshed { log(.refreshed) }
+        // A crossing told while the file was locked was not heard. Take it now.
+        for (id, isInside) in answers where contents.places.inside[id] != isInside { heard(placeID: id, isInside: isInside, at: now()) }
         let known = contents.places.inside
         if !known.isEmpty, known.allSatisfy({ answers[$0.key] == $0.value }) { contents.places.confirm(at: now()) }
         save()
@@ -142,6 +144,7 @@ final class HavenPlaceEngine {
         guard isLoaded, let place = contents.places.place(placeID) else { return }
         guard let isInside else {
             // iOS cannot answer for this area any longer. Do not guess.
+            log(.lostTrack, at: date, place: place.name)
             contents.places.loseTrack(at: now())
             return save()
         }

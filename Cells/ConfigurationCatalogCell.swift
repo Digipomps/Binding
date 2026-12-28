@@ -300,6 +300,9 @@ enum BindingPersonalCopilotV1Policy {
         // The scaffold publishes this owner-only form without personal-copilot metadata.
         // Require its exact remote reference and read-only initializer, never just a title.
         if MeldFeil.isForm(configuration) { return true }
+        // Local, and only in the trial build. Require its exact cell, never just a title.
+        if HavenPlacesRuntime.trialEnabled, configuration.name == "Stedene mine",
+           Set(declaredEndpoints(in: configuration)) == [MyPlacesSurface.endpoint] { return true }
         let normalizedName = normalizedConfigurationName(configuration.name)
         guard releaseAllowedConfigurationNames.contains(normalizedName),
               declaredEndpoints(in: configuration).allSatisfy(isApprovedEndpoint),

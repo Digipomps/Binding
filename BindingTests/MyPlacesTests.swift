@@ -197,6 +197,20 @@ final class MyPlacesTests: XCTestCase {
         XCTAssertEqual(refreshes, 1, "En ankomst skal vises uten at eieren trykker")
     }
 
+    func testACrossingToldWhileTheFileWasLockedIsTakenAtTheNextStart() async throws {
+        let first = engine()
+        await first.start()
+        try await first.addPlaceHere(name: "Alfa", radius: 200)
+        let id = first.places.places[0].id
+        driver.onArea?(id, false, clock)
+        driver.answers = [id: true]
+        let second = engine()
+        driver.onArea?(id, true, clock)
+        await second.start()
+        XCTAssertEqual(second.current, .at(placeID: id))
+        XCTAssertEqual(second.trial?.entries.filter { $0.kind == .phoneArrived }.count, 1)
+    }
+
     func testPauseStopsWatchingAndKeepsThePlaces() async throws {
         let engine = engine()
         await engine.start()
@@ -225,6 +239,9 @@ final class MyPlacesTests: XCTestCase {
             .appendingPathComponent("Binding/Places/MyPlaces.cellconfiguration.json")
         let configuration = try JSONDecoder().decode(CellConfiguration.self, from: Data(contentsOf: source))
         XCTAssertEqual(configuration.name, "Stedene mine")
+        // The decoder replaces an element it refuses with an error text instead of failing.
+        let drawn = String(decoding: try JSONEncoder().encode(configuration.skeleton), as: UTF8.self)
+        for ref in ["merke.ukjent", "merke.steder", "bruke.reagere"] { XCTAssertTrue(drawn.contains("posisjon-i-perspective.\(ref)"), ref) }
         XCTAssertEqual(configuration.cellReferences?.first?.endpoint, MyPlacesSurface.endpoint)
 
         let engine = engine()

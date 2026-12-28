@@ -18,7 +18,8 @@ enum HavenPlacesRuntime {
 
     static let engine: HavenPlaceEngine = {
         #if os(iOS)
-        let driver: HavenPlaceDriver = HavenPlaceCoreLocationDriver()
+        let driver = HavenPlaceCoreLocationDriver()
+        driver.resumeSession()
         #else
         let driver: HavenPlaceDriver = HavenPlaceUnsupportedDriver()
         #endif
@@ -53,6 +54,10 @@ final class HavenPlaceCoreLocationDriver: NSObject, HavenPlaceDriver, CLLocation
     /// Apple allows one open instance per name, so it is created once and kept.
     private var monitorTask: Task<CLMonitor, Never>?
     private var eventsTask: Task<Void, Never>?
+    /// Since iOS 18 «Alltid» only counts while the app holds one of these, and
+    /// without it no crossing is delivered. It must be started with HAVEN open,
+    /// or taken again right after iOS has launched HAVEN.
+    private var session: CLServiceSession?
     private var watching: [String: HavenPlace] = [:]
     /// `watch` calls run in order; two at once could undo each other.
     private var lastWatch: Task<Void, Never>?
@@ -66,6 +71,25 @@ final class HavenPlaceCoreLocationDriver: NSObject, HavenPlaceDriver, CLLocation
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+    }
+
+    /// At launch, before the places have been read: iOS remembers the session
+    /// of the closed app for a few seconds only. `watch` drops it if unused.
+    func resumeSession() {
+        if manager.authorizationStatus == .authorizedAlways, session == nil { session = CLServiceSession(authorization: .always) }
+    }
+
+    private func holdSession(_ wanted: Bool) {
+        guard wanted, manager.authorizationStatus == .authorizedAlways else {
+            session?.invalidate()
+            session = nil
+            return
+        }
+        // Renewed whenever HAVEN is open, since one started in the background may not count.
+        guard session == nil || !inBackground else { return }
+        let previous = session
+        session = CLServiceSession(authorization: .always)
+        previous?.invalidate()
     }
 
     var inBackground: Bool { UIApplication.shared.applicationState == .background }
@@ -107,6 +131,7 @@ final class HavenPlaceCoreLocationDriver: NSObject, HavenPlaceDriver, CLLocation
     }
 
     private func apply(_ places: [HavenPlace]) async {
+        holdSession(!places.isEmpty)
         // Never open the monitor before there is something to watch.
         guard !places.isEmpty || monitorTask != nil else { return }
         let monitor = await openMonitor()
