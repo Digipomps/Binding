@@ -135,8 +135,9 @@ final class BindingSharedCellNamesXCTest: XCTestCase {
     private func makeEarlierInstallation() async throws -> String {
         try await registerIssuers()
         let cell = try await issuers()
-        await restart()
         try FileManager.default.removeItem(at: registerURL)
+        // After the file is gone, so the resolver does not remember its content.
+        await resolver.resetRuntimeStateForTesting()
         return cell.uuid
     }
 
