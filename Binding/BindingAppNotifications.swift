@@ -569,6 +569,13 @@ enum BindingRuntimeBootstrap {
             CellBase.typedCellUtility = resolver.tcUtility
         }
 
+        // Before any lookup: a shared Cell may only be created when the resolver
+        // knows which ones are stored. The temporary root of verifier runs is
+        // reused between runs and holds no user data.
+        if !documentRootIsReusedTemporary() {
+            await BindingSharedCellNames.prepare(on: resolver)
+        }
+
         try? await resolver.registerDefaultWebSocketBridgeTransports()
         if CellBase.hostname != "localhost", !CellBase.hostname.isEmpty {
             resolver.registerRemoteCellHost(
@@ -700,6 +707,14 @@ enum BindingRuntimeBootstrap {
 
         try? fileManager.createDirectory(at: rootURL, withIntermediateDirectories: true)
         return rootURL.path
+    }
+
+    nonisolated static func documentRootIsReusedTemporary(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        launchArguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> Bool {
+        environment["XCTestConfigurationFilePath"] == nil
+            && shouldUseTemporaryDocumentRoot(environment: environment, launchArguments: launchArguments)
     }
 
     nonisolated private static func shouldUseTemporaryDocumentRoot(
