@@ -6670,6 +6670,26 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
                 recommendedContexts: ["identity", "proofs", "records"]
             ),
             StaticCatalogDescriptor(
+                sourceCellEndpoint: "cell:///EntityDataExplorer",
+                sourceCellName: "EntityDataExplorerCell",
+                displayName: "Entitetsdata",
+                purpose: "Les egne entitetsdata",
+                purposeDescription: "Utforsk egne data i EntityAnchor ett nivå om gangen, som felt eller JSON.",
+                interests: ["entity", "identity", "keypath"],
+                summary: "Se egne entitetsdata og kilden til hver verdi.",
+                categoryPath: ["identity", "storage"],
+                tags: ["entity", "identity", "keypath"],
+                menuSlots: [.lowerLeft],
+                chip: "LOCAL",
+                borderColor: "#0F766E",
+                authRequired: true,
+                flowDriven: true,
+                editable: false,
+                ioGetKeys: ["state"],
+                ioSetKeys: ["expansionAction", "selectionAction", "search", "selectTab"],
+                ioTopics: ["entityDataExplorer"]
+            ),
+            StaticCatalogDescriptor(
                 sourceCellEndpoint: "cell:///Vault",
                 sourceCellName: "VaultCell",
                 displayName: "Vault Control Surface",
@@ -7464,6 +7484,8 @@ final class ConfigurationCatalogCell: BindingRuntimeBindingCell {
             return perspectiveWorkbenchConfiguration()
         case "cell:///entityanchor":
             return entityAnchorWorkbenchConfiguration()
+        case "cell:///entitydataexplorer":
+            return EntityDataExplorerConfiguration.make()
         case "cell:///vault":
             if descriptor.displayName == "Vault / Ideas" {
                 return personalVaultIdeasMenuConfiguration()
