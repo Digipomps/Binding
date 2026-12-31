@@ -298,6 +298,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
     case personalCopilotCatalog = "Personal Co-Pilot Catalog"
     case appleIntelligence = "Apple Intelligence"
     case entityScanner = "Entity Scanner"
+    case entityDataExplorer = "Entitetsdata"
     case workflowStudio = "Workflow Studio"
     case palazzoConcierge = "Palazzo Concierge"
 
@@ -317,7 +318,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
 
     var phoneTab: BindingPersonalCopilotPhoneTab {
         switch self {
-        case .personalHome, .agendaContext, .butterpopStudio, .meetingIntent, .appleIntelligence, .entityScanner, .workflowStudio, .palazzoConcierge:
+        case .personalHome, .agendaContext, .butterpopStudio, .meetingIntent, .appleIntelligence, .entityScanner, .entityDataExplorer, .workflowStudio, .palazzoConcierge:
             return .home
         case .publicProfileDirectory, .matches, .relations:
             return .matches
@@ -338,7 +339,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
             return "Personal"
         case .publicProfileDirectory, .matches, .inviteChat, .meetingIntent, .relations:
             return "Network"
-        case .agendaContext, .butterpopStudio, .vaultIdeas, .personalCopilotCatalog, .appleIntelligence, .entityScanner, .workflowStudio, .palazzoConcierge:
+        case .agendaContext, .butterpopStudio, .vaultIdeas, .personalCopilotCatalog, .appleIntelligence, .entityScanner, .entityDataExplorer, .workflowStudio, .palazzoConcierge:
             return "Workspace"
         }
     }
@@ -384,6 +385,8 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
             return ConfigurationCatalogCell.appleIntelligenceLandingForPersonalCopilotConfiguration()
         case .entityScanner:
             return ConfigurationCatalogCell.entityScannerForPersonalCopilotConfiguration()
+        case .entityDataExplorer:
+            return EntityDataExplorerConfiguration.make()
         case .workflowStudio:
             return ConfigurationCatalogCell.workflowStudioForPersonalCopilotConfiguration()
         case .palazzoConcierge:
@@ -404,7 +407,7 @@ enum BindingPersonalCopilotDestination: String, CaseIterable, Identifiable {
             // configuration list for ten days and in no sidebar — a surface
             // nobody can open is a surface that does not exist.
             ("Network", [.relations, .matches, .publicProfileDirectory, .inviteChat, .meetingIntent]),
-            ("Workspace", [.agendaContext, .butterpopStudio, .vaultIdeas, .personalCopilotCatalog, .appleIntelligence, .entityScanner, .workflowStudio, .palazzoConcierge])
+            ("Workspace", [.agendaContext, .butterpopStudio, .vaultIdeas, .personalCopilotCatalog, .appleIntelligence, .entityScanner, .entityDataExplorer, .workflowStudio, .palazzoConcierge])
         ]
         return sections.compactMap { section in
             let destinations = section.destinations.filter(visibleDestinations.contains)
@@ -8588,7 +8591,7 @@ struct ContentView: View {
         }
         var upperMid = [myProfile, publishProfile, appleIntelligence, workflowStudio]
         var upperRight = [agendaContext, vaultIdeas, meetingIntent]
-        var lowerLeft = [entityScanner, privacyAudit]
+        var lowerLeft = [entityScanner, BindingPersonalCopilotDestination.entityDataExplorer.configuration, privacyAudit]
         var lowerMid = [workflowStudio, inviteChat, matches]
         var lowerRight = [agendaContext, vaultIdeas, meetingIntent, privacyAudit]
         upperMid.append(contentsOf: stagingSurfaces(named: [
@@ -8685,7 +8688,7 @@ struct ContentView: View {
         let upperLeft = [conferenceDemoLauncher, conferencePublic, conferenceMVP, chat, todo, conferenceCodex]
         var upperMid = [conferenceDemoLauncher, conferenceIdentityLink, appleIntelligence, conferenceParticipantPortal, conferenceAIAssistant, conferenceSponsor, conferenceClaude, catalogWorkbench, workflowStudioWorkbench, workflowStudioPortable, perspectiveWorkbench, portholeWorkbench]
         let upperRight = [conferenceDemoLauncher, conferenceParticipantPortal, conferencePublic, conferenceAdmin, conferenceSponsor, conferenceIdentityLink, conferenceCodex, conferenceClaude, workflowStudioPortable, obsidian, portholeWorkbench]
-        let lowerLeft = [localEntityScanner, workflowStudioWorkbench, workflowStudioPortable, perspectiveWorkbench, entityAnchorWorkbench, trustedIssuersWorkbench, localEntityScannerHelper, localEntityScannerChecklist]
+        let lowerLeft = [localEntityScanner, BindingPersonalCopilotDestination.entityDataExplorer.configuration, workflowStudioWorkbench, workflowStudioPortable, perspectiveWorkbench, entityAnchorWorkbench, trustedIssuersWorkbench, localEntityScannerHelper, localEntityScannerChecklist]
         let lowerMid = [conferenceDemoLauncher, conferenceIdentityLink, conferenceParticipantPortal, conferenceAIAssistant, conferencePublic, conferenceMVP, conferenceSponsor, conferenceCodex, conferenceClaude, todo, catalogWorkbench, workflowStudioWorkbench, workflowStudioPortable, folderWatchWorkbench, graphIndexWorkbench]
         var lowerRight = [obsidian, vaultWorkbench, workflowStudioWorkbench, workflowStudioPortable, graphIndexWorkbench, trustedIssuersWorkbench, conferenceCodex, conferenceClaude]
 

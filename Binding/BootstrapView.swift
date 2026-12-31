@@ -733,6 +733,14 @@ actor BindingLocalCellRegistration {
             resolver: resolver
         )
         await register(
+            name: "EntityDataExplorer",
+            cellScope: .identityUnique,
+            persistency: .ephemeral,
+            identityDomain: "private",
+            type: EntityDataExplorerCell.self,
+            resolver: resolver
+        )
+        await register(
             name: "ShoppingHandler",
             cellScope: .identityUnique,
             persistency: .persistant,
